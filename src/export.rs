@@ -37,6 +37,13 @@ pub struct ExportRow {
     pub bar_date: String,
     pub predecessors: String,
     pub resources: String,
+    pub cost: f64,
+    pub fixed_cost: f64,
+    pub actual_cost: f64,
+    pub baseline_start: Option<NaiveDate>,
+    pub baseline_finish: Option<NaiveDate>,
+    pub baseline_cost: Option<f64>,
+    pub cost_variance: f64,
     pub notes: String,
     pub wbs: String,
     pub mode: String,
@@ -60,12 +67,22 @@ pub struct ExportResource {
     pub cost_per_use: f64,
 }
 
+pub struct ExportPayments {
+    pub advance_pct: f64,
+    pub retention_pct: f64,
+    pub project_start: NaiveDate,
+    pub schedule: crate::payments::Schedule,
+}
+
 pub struct ExportData {
     pub title: String,
     pub start: NaiveDate,
     pub finish: NaiveDate,
+    pub status_date: NaiveDate,
     pub rows: Vec<ExportRow>,
     pub resources: Vec<ExportResource>,
+    pub scurve: Option<crate::scurve::SCurve>,
+    pub payments: Option<ExportPayments>,
     pub loc: Locale,
     pub show_critical: bool,
     pub calendar: crate::model::Calendar,
@@ -89,6 +106,8 @@ impl ExportData {
             .iter()
             .map(|&i| {
                 let t = &doc.tasks[i];
+                let b0 = t.baseline(0);
+                let bcost = b0.and_then(|b| b.cost);
                 ExportRow {
                     id: i + 1,
                     level: t.outline_level,
@@ -107,6 +126,13 @@ impl ExportData {
                     bar_date: app.fmt_bar_date(t.start),
                     predecessors: app.cell_text(i, TCol::Predecessors),
                     resources: doc.resource_names(t),
+                    cost: t.cost,
+                    fixed_cost: t.fixed_cost,
+                    actual_cost: t.actual_cost,
+                    baseline_start: b0.and_then(|b| b.start).map(|d| d.date()),
+                    baseline_finish: b0.and_then(|b| b.finish).map(|d| d.date()),
+                    baseline_cost: bcost,
+                    cost_variance: t.cost - bcost.unwrap_or(0.0),
                     notes: t.notes.clone(),
                     wbs: if t.wbs.is_empty() { numbers[i].clone() } else { t.wbs.clone() },
                     mode: tr_raw(if t.manual { "Manually Scheduled" } else { "Auto Scheduled" }).to_string(),
@@ -142,6 +168,14 @@ impl ExportData {
         let start = doc.tasks.iter().map(|t| t.start).min().unwrap_or(doc.start).min(doc.start);
         let finish = doc.finish_date().max(start);
         let today = chrono::Local::now().date_naive();
+        let status_date = doc.status_date.unwrap_or(today);
+        let scurve = doc.tasks.iter().any(|t| !t.is_summary && t.active).then(|| crate::scurve::compute(doc, status_date, 0, 0));
+        let payments = (!doc.payments.items.is_empty()).then(|| ExportPayments {
+            advance_pct: doc.payments.advance_pct,
+            retention_pct: doc.payments.retention_pct,
+            project_start: doc.start,
+            schedule: crate::payments::schedule(doc, status_date),
+        });
         let mut sub: Vec<String> = Vec::new();
         if !doc.company.trim().is_empty() {
             sub.push(doc.company.trim().to_string());
@@ -156,8 +190,11 @@ impl ExportData {
             title,
             start,
             finish,
+            status_date,
             rows: out_rows,
             resources,
+            scurve,
+            payments,
             loc: app.loc.clone(),
             show_critical: doc.formatting.show_critical,
             calendar: doc.calendar.clone(),
@@ -173,6 +210,20 @@ impl ExportData {
 }
 
 // ====================================================================== Excel
+
+/// Excel worksheet names cannot exceed 31 characters or contain `\ / ? * [ ] :`.
+fn excel_sheet_name(raw: &str) -> String {
+    let cleaned: String = raw
+        .trim()
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' => '-',
+            '?' | '*' | '[' | ']' | ':' => ' ',
+            _ => c,
+        })
+        .collect();
+    cleaned.chars().take(31).collect()
+}
 
 pub fn write_xlsx(path: &Path, d: &ExportData) -> Result<(), String> {
     xlsx(path, d).map_err(|e| format!("Cannot write the Excel workbook: {e}"))
@@ -199,13 +250,15 @@ fn xlsx(path: &Path, d: &ExportData) -> Result<(), rust_xlsxwriter::XlsxError> {
             crate::locale::Order::Dmy => "d/m/yyyy".to_string(),
         }
     };
+    let money_fmt = "#,##0.00";
+    let pct_fmt = "0.00%";
     let to_xl = |dt: NaiveDate| ExcelDateTime::from_ymd(dt.year() as u16, dt.month() as u8, dt.day() as u8);
 
     // ---------------- Tasks
     {
         let ws = wb.add_worksheet();
-        ws.set_name(tr_raw("Tasks ").trim())?;
-        let cols: [(&str, f64); 17] = [
+        ws.set_name(excel_sheet_name(tr_raw("Tasks ")))?;
+        let cols: [(&str, f64); 24] = [
             ("ID", 6.0),
             ("WBS", 9.0),
             ("Outline Level", 8.0),
@@ -217,6 +270,13 @@ fn xlsx(path: &Path, d: &ExportData) -> Result<(), rust_xlsxwriter::XlsxError> {
             ("% Complete", 11.0),
             ("Predecessors", 16.0),
             ("Resource Names", 24.0),
+            ("Cost", 15.0),
+            ("Fixed Cost", 15.0),
+            ("Actual Cost", 15.0),
+            ("Baseline Start", 13.0),
+            ("Baseline Finish", 13.0),
+            ("Baseline Cost", 15.0),
+            ("Cost Variance", 15.0),
             ("Constraint Type", 22.0),
             ("Deadline", 12.0),
             ("Priority", 9.0),
@@ -239,6 +299,7 @@ fn xlsx(path: &Path, d: &ExportData) -> Result<(), rust_xlsxwriter::XlsxError> {
                 f = f.set_font_color(Color::RGB(0x808080)).set_font_strikethrough();
             }
             let datef = f.clone().set_num_format(&date_fmt).set_align(FormatAlign::Right);
+            let moneyf = f.clone().set_num_format(money_fmt).set_align(FormatAlign::Right);
             ws.write_number_with_format(row, 0, r.id as f64, &f)?;
             ws.write_string_with_format(row, 1, &r.wbs, &f)?;
             ws.write_number_with_format(row, 2, r.level as f64, &f)?;
@@ -250,19 +311,48 @@ fn xlsx(path: &Path, d: &ExportData) -> Result<(), rust_xlsxwriter::XlsxError> {
             ws.write_number_with_format(row, 8, r.percent as f64 / 100.0, &f.clone().set_num_format("0%"))?;
             ws.write_string_with_format(row, 9, &r.predecessors, &f)?;
             ws.write_string_with_format(row, 10, &r.resources, &f)?;
-            ws.write_string_with_format(row, 11, &r.constraint, &f)?;
-            match r.deadline {
-                Some(dl) => {
-                    ws.write_datetime_with_format(row, 12, to_xl(dl)?, &datef)?;
+            ws.write_number_with_format(row, 11, r.cost, &moneyf)?;
+            ws.write_number_with_format(row, 12, r.fixed_cost, &moneyf)?;
+            ws.write_number_with_format(row, 13, r.actual_cost, &moneyf)?;
+            match r.baseline_start {
+                Some(bs) => {
+                    ws.write_datetime_with_format(row, 14, to_xl(bs)?, &datef)?;
                 }
                 None => {
-                    ws.write_string_with_format(row, 12, "NA", &f)?;
+                    ws.write_string_with_format(row, 14, "NA", &f)?;
                 }
             }
-            ws.write_number_with_format(row, 13, r.priority as f64, &f)?;
-            ws.write_string_with_format(row, 14, tr_raw(if r.critical { "Yes" } else { "No" }), &f)?;
-            ws.write_string_with_format(row, 15, &r.total_slack, &f)?;
-            ws.write_string_with_format(row, 16, &r.notes.replace('\r', ""), &f)?;
+            match r.baseline_finish {
+                Some(bf) => {
+                    ws.write_datetime_with_format(row, 15, to_xl(bf)?, &datef)?;
+                }
+                None => {
+                    ws.write_string_with_format(row, 15, "NA", &f)?;
+                }
+            }
+            match r.baseline_cost {
+                Some(bc) => {
+                    ws.write_number_with_format(row, 16, bc, &moneyf)?;
+                    ws.write_number_with_format(row, 17, r.cost_variance, &moneyf)?;
+                }
+                None => {
+                    ws.write_string_with_format(row, 16, "NA", &f)?;
+                    ws.write_string_with_format(row, 17, "NA", &f)?;
+                }
+            }
+            ws.write_string_with_format(row, 18, &r.constraint, &f)?;
+            match r.deadline {
+                Some(dl) => {
+                    ws.write_datetime_with_format(row, 19, to_xl(dl)?, &datef)?;
+                }
+                None => {
+                    ws.write_string_with_format(row, 19, "NA", &f)?;
+                }
+            }
+            ws.write_number_with_format(row, 20, r.priority as f64, &f)?;
+            ws.write_string_with_format(row, 21, tr_raw(if r.critical { "Yes" } else { "No" }), &f)?;
+            ws.write_string_with_format(row, 22, &r.total_slack, &f)?;
+            ws.write_string_with_format(row, 23, &r.notes.replace('\r', ""), &f)?;
         }
         ws.set_freeze_panes(1, 5)?;
         ws.autofilter(0, 0, d.rows.len().max(1) as u32, (cols.len() - 1) as u16)?;
@@ -272,7 +362,7 @@ fn xlsx(path: &Path, d: &ExportData) -> Result<(), rust_xlsxwriter::XlsxError> {
     // ---------------- Resources
     {
         let ws = wb.add_worksheet();
-        ws.set_name(tr_raw("Resources"))?;
+        ws.set_name(excel_sheet_name(tr_raw("Resources")))?;
         let cols: [(&str, f64); 9] = [
             ("ID", 6.0),
             ("Resource Name", 32.0),
@@ -288,7 +378,7 @@ fn xlsx(path: &Path, d: &ExportData) -> Result<(), rust_xlsxwriter::XlsxError> {
             ws.write_string_with_format(0, c as u16, tr_raw(h), &header)?;
             ws.set_column_width(c as u16, *w)?;
         }
-        let money = base.clone().set_num_format("#,##0.00");
+        let money = base.clone().set_num_format(money_fmt);
         for (k, r) in d.resources.iter().enumerate() {
             let row = (k + 1) as u32;
             ws.write_number_with_format(row, 0, r.id as f64, &base)?;
@@ -304,12 +394,167 @@ fn xlsx(path: &Path, d: &ExportData) -> Result<(), rust_xlsxwriter::XlsxError> {
         ws.set_freeze_panes(1, 0)?;
     }
 
+    // ---------------- S-Curve
+    if let Some(sc) = &d.scurve {
+        let ws = wb.add_worksheet();
+        ws.set_name(excel_sheet_name(tr_raw("S-Curve")))?;
+        let bold = base.clone().set_bold();
+        let pctf = base.clone().set_num_format(pct_fmt).set_align(FormatAlign::Right);
+        let datef = base.clone().set_num_format(&date_fmt).set_align(FormatAlign::Left);
+
+        ws.set_column_width(0, 32.0)?;
+        for c in 1..=5u16 {
+            ws.set_column_width(c, 18.0)?;
+        }
+        ws.write_string_with_format(0, 0, tr_raw("Weight by:"), &bold)?;
+        ws.write_string_with_format(0, 1, tr_raw(sc.basis.label()), &base)?;
+        ws.write_string_with_format(1, 0, tr_raw("Status date:"), &bold)?;
+        ws.write_datetime_with_format(1, 1, to_xl(d.status_date)?, &datef)?;
+        ws.write_string_with_format(2, 0, tr_raw("Planned progress to date"), &bold)?;
+        ws.write_number_with_format(2, 1, sc.plan_at_status / 100.0, &pctf)?;
+        ws.write_string_with_format(3, 0, tr_raw("Actual progress to date"), &bold)?;
+        ws.write_number_with_format(3, 1, sc.actual_at_status / 100.0, &pctf)?;
+        ws.write_string_with_format(4, 0, tr_raw("Variance"), &bold)?;
+        ws.write_number_with_format(4, 1, (sc.actual_at_status - sc.plan_at_status) / 100.0, &pctf)?;
+
+        // Progress by period
+        let mut r = 6u32;
+        ws.write_string_with_format(r, 0, tr_raw("Progress by period"), &bold)?;
+        r += 1;
+        for (c, h) in ["Period", "Planned", "Cumulative Planned", "Actual", "Cumulative Actual", "Variance"].iter().enumerate() {
+            ws.write_string_with_format(r, c as u16, tr_raw(h), &header)?;
+        }
+        ws.set_row_height(r, 26)?;
+        r += 1;
+        for k in 1..sc.ends.len() {
+            let period_end = sc.ends[k] - Duration::days(1);
+            let label = if sc.weekly { d.loc.month_day(period_end) } else { format!("{} {:02}", d.loc.month_abbr(period_end), d.loc.year(period_end).rem_euclid(100)) };
+            let p_in = sc.plan[k] - sc.plan[k - 1];
+            ws.write_string_with_format(r, 0, &label, &base)?;
+            ws.write_number_with_format(r, 1, p_in / 100.0, &pctf)?;
+            ws.write_number_with_format(r, 2, sc.plan[k] / 100.0, &pctf)?;
+            if let (Some(&a), Some(&b)) = (sc.actual.get(k), sc.actual.get(k - 1)) {
+                let var = a - sc.plan[k].min(sc.plan_at_status);
+                ws.write_number_with_format(r, 3, (a - b) / 100.0, &pctf)?;
+                ws.write_number_with_format(r, 4, a / 100.0, &pctf)?;
+                ws.write_number_with_format(r, 5, var / 100.0, &pctf)?;
+            }
+            r += 1;
+        }
+
+        // Weight and progress of each phase
+        r += 1;
+        ws.write_string_with_format(r, 0, tr_raw("Weight and progress of each phase"), &bold)?;
+        r += 1;
+        for (c, h) in ["Name", "Weight", "Planned", "Actual", "Variance"].iter().enumerate() {
+            ws.write_string_with_format(r, c as u16, tr_raw(h), &header)?;
+        }
+        ws.set_row_height(r, 26)?;
+        r += 1;
+        for g in &sc.groups {
+            ws.write_string_with_format(r, 0, &g.name, &base)?;
+            ws.write_number_with_format(r, 1, g.weight / 100.0, &pctf)?;
+            ws.write_number_with_format(r, 2, g.plan / 100.0, &pctf)?;
+            ws.write_number_with_format(r, 3, g.actual / 100.0, &pctf)?;
+            ws.write_number_with_format(r, 4, (g.actual - g.plan) / 100.0, &pctf)?;
+            r += 1;
+        }
+        ws.set_landscape();
+    }
+
+    // ---------------- Payment Schedule
+    if let Some(pay) = &d.payments {
+        let s = &pay.schedule;
+        let ws = wb.add_worksheet();
+        ws.set_name(excel_sheet_name(tr_raw("Payment Schedule")))?;
+        let bold = base.clone().set_bold();
+        let moneyf = base.clone().set_num_format(money_fmt).set_align(FormatAlign::Right);
+        let moneyb = bold.clone().set_num_format(money_fmt).set_align(FormatAlign::Right);
+        let pctf = base.clone().set_num_format(pct_fmt).set_align(FormatAlign::Right);
+        let pctb = bold.clone().set_num_format(pct_fmt).set_align(FormatAlign::Right);
+        let datef = base.clone().set_num_format(&date_fmt).set_align(FormatAlign::Right);
+
+        let cols: [(&str, f64); 10] = [
+            ("Installment", 18.0),
+            ("Due when this task is done", 32.0),
+            ("Due", 13.0),
+            ("Baseline Finish", 13.0),
+            ("Share of contract", 15.0),
+            ("Amount", 16.0),
+            ("Advance recovered", 16.0),
+            ("Retention", 15.0),
+            ("Net", 16.0),
+            ("Status", 16.0),
+        ];
+        for (c, (_, w)) in cols.iter().enumerate() {
+            ws.set_column_width(c as u16, *w)?;
+        }
+        ws.write_string_with_format(0, 0, tr_raw("Contract value"), &bold)?;
+        ws.write_number_with_format(0, 1, s.contract, &moneyb)?;
+        if crate::i18n::is_thai() && crate::util::currency_symbol() == "฿" && s.contract.abs() >= 0.005 {
+            ws.write_string_with_format(0, 2, &format!("({})", crate::thai::baht_text(s.contract)), &base)?;
+        }
+        ws.write_string_with_format(1, 0, tr_raw("Advance payment:"), &bold)?;
+        ws.write_number_with_format(1, 1, pay.advance_pct / 100.0, &pctf)?;
+        ws.write_string_with_format(2, 0, tr_raw("Retention:"), &bold)?;
+        ws.write_number_with_format(2, 1, pay.retention_pct / 100.0, &pctf)?;
+        ws.write_string_with_format(3, 0, tr_raw("Ready to bill (net)"), &bold)?;
+        ws.write_number_with_format(3, 1, s.due_net, &moneyf)?;
+        ws.write_string_with_format(4, 0, tr_raw("Received (net)"), &bold)?;
+        ws.write_number_with_format(4, 1, s.paid_net, &moneyf)?;
+        ws.write_string_with_format(5, 0, tr_raw("Still to receive (net)"), &bold)?;
+        ws.write_number_with_format(5, 1, s.net_total - s.paid_net, &moneyf)?;
+
+        let mut r = 7u32;
+        for (c, (h, _)) in cols.iter().enumerate() {
+            ws.write_string_with_format(r, c as u16, tr_raw(h), &header)?;
+        }
+        ws.set_row_height(r, 28)?;
+        r += 1;
+        if s.advance_amount > 0.0 {
+            ws.write_string_with_format(r, 0, tr_raw("Advance payment"), &base)?;
+            ws.write_string_with_format(r, 1, tr_raw("Contract signed"), &base)?;
+            ws.write_datetime_with_format(r, 2, to_xl(pay.project_start)?, &datef)?;
+            ws.write_number_with_format(r, 4, pay.advance_pct / 100.0, &pctf)?;
+            ws.write_number_with_format(r, 5, s.advance_amount, &moneyf)?;
+            ws.write_number_with_format(r, 8, s.advance_amount, &moneyf)?;
+            r += 1;
+        }
+        for row in &s.rows {
+            ws.write_string_with_format(r, 0, &row.name, &base)?;
+            ws.write_string_with_format(r, 1, &row.condition, &base)?;
+            if let Some(due) = row.due {
+                ws.write_datetime_with_format(r, 2, to_xl(due)?, &datef)?;
+            }
+            if let Some(bd) = row.baseline_due {
+                ws.write_datetime_with_format(r, 3, to_xl(bd)?, &datef)?;
+            }
+            ws.write_number_with_format(r, 4, row.pct / 100.0, &pctf)?;
+            ws.write_number_with_format(r, 5, row.amount, &moneyf)?;
+            ws.write_number_with_format(r, 6, -row.advance, &moneyf)?;
+            ws.write_number_with_format(r, 7, -row.retention, &moneyf)?;
+            ws.write_number_with_format(r, 8, row.net, &moneyf)?;
+            ws.write_string_with_format(r, 9, tr_raw(row.status.label()), &base)?;
+            r += 1;
+        }
+        // Total row
+        ws.write_string_with_format(r, 0, tr_raw("Total"), &bold)?;
+        ws.write_number_with_format(r, 4, s.pct_sum / 100.0, &pctb)?;
+        ws.write_number_with_format(r, 5, s.rows.iter().map(|x| x.amount).sum::<f64>(), &moneyb)?;
+        ws.write_number_with_format(r, 6, -s.rows.iter().map(|x| x.advance).sum::<f64>(), &moneyb)?;
+        ws.write_number_with_format(r, 7, -s.retention_total, &moneyb)?;
+        ws.write_number_with_format(r, 8, s.net_total + s.advance_amount, &moneyb)?;
+        ws.set_landscape();
+    }
+
     // ---------------- Project summary
     {
         let ws = wb.add_worksheet();
-        ws.set_name(tr_raw("Project"))?;
+        ws.set_name(excel_sheet_name(tr_raw("Project")))?;
         let bold = base.clone().set_bold();
         let datef = base.clone().set_num_format(&date_fmt).set_align(FormatAlign::Left);
+        let moneyf = base.clone().set_num_format(money_fmt).set_align(FormatAlign::Left);
+        let total_cost: f64 = d.rows.iter().filter(|r| r.level == 1 && r.active).map(|r| r.cost).sum();
         ws.set_column_width(0, 24)?;
         ws.set_column_width(1, 48)?;
         ws.write_string_with_format(0, 0, tr_raw("Title"), &bold)?;
@@ -318,10 +563,14 @@ fn xlsx(path: &Path, d: &ExportData) -> Result<(), rust_xlsxwriter::XlsxError> {
         ws.write_datetime_with_format(1, 1, to_xl(d.start)?, &datef)?;
         ws.write_string_with_format(2, 0, tr_raw("Finish Date"), &bold)?;
         ws.write_datetime_with_format(2, 1, to_xl(d.finish)?, &datef)?;
-        ws.write_string_with_format(3, 0, tr_raw("Tasks ").trim(), &bold)?;
-        ws.write_number_with_format(3, 1, d.rows.len() as f64, &base.clone().set_align(FormatAlign::Left))?;
-        ws.write_string_with_format(4, 0, tr_raw("Calendar"), &bold)?;
-        ws.write_string_with_format(4, 1, &d.calendar.name, &base)?;
+        ws.write_string_with_format(3, 0, tr_raw("Status Date"), &bold)?;
+        ws.write_datetime_with_format(3, 1, to_xl(d.status_date)?, &datef)?;
+        ws.write_string_with_format(4, 0, tr_raw("Tasks ").trim(), &bold)?;
+        ws.write_number_with_format(4, 1, d.rows.len() as f64, &base.clone().set_align(FormatAlign::Left))?;
+        ws.write_string_with_format(5, 0, tr_raw("Cost"), &bold)?;
+        ws.write_number_with_format(5, 1, total_cost, &moneyf)?;
+        ws.write_string_with_format(6, 0, tr_raw("Calendar"), &bold)?;
+        ws.write_string_with_format(6, 1, &d.calendar.name, &base)?;
     }
     wb.save(path)
 }
@@ -1163,6 +1412,60 @@ fn assemble(fonts: &Fonts, contents: &[String], title: &str, page_w: f32, page_h
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn excel_sheet_names_are_valid() {
+        assert_eq!(excel_sheet_name("งวดงาน/งวดเงิน"), "งวดงาน-งวดเงิน");
+        assert_eq!(excel_sheet_name("a\\b?c"), "a-b c");
+        assert_eq!(excel_sheet_name(&"x".repeat(40)).chars().count(), 31);
+    }
+
+    #[test]
+    fn xlsx_exports_cost_baseline_scurve_and_payments() {
+        use crate::model::{Baseline, Payment, PaymentPlan};
+        let ctx = eframe::egui::Context::default();
+        let mut app = App::with_ctx(&ctx, None);
+        let mut p = Project::new();
+        p.tasks.clear();
+        let d = NaiveDate::from_ymd_opt(2026, 3, 2).unwrap();
+        p.start = d;
+        for (k, name) in ["Foundation", "Structure", "Roof"].iter().enumerate() {
+            let mut t = p.new_task(name);
+            t.start = d + chrono::Duration::days(k as i64 * 3);
+            t.fixed_cost = 1000.0 * (k + 1) as f64;
+            p.tasks.push(t);
+        }
+        crate::schedule::schedule(&mut p).unwrap();
+        let t0 = &mut p.tasks[0];
+        t0.set_baseline(Baseline { number: 0, start: Some(d.and_hms_opt(8, 0, 0).unwrap()), finish: Some(d.and_hms_opt(17, 0, 0).unwrap()), cost: Some(777.0), ..Default::default() });
+        let target = p.tasks[1].uid;
+        p.status_date = Some(d + chrono::Duration::days(4));
+        p.payments = PaymentPlan {
+            contract_value: 100_000.0,
+            advance_pct: 10.0,
+            retention_pct: 5.0,
+            items: vec![Payment { name: "Installment 1".into(), percent: 40.0, task_uid: Some(target), ..Default::default() }, Payment { name: "Installment 2".into(), percent: 60.0, ..Default::default() }],
+        };
+        app.doc = p;
+        app.recalc();
+        let data = app.export_data(false);
+        assert!(data.scurve.is_some());
+        assert!(data.payments.is_some());
+        assert_eq!(data.rows[0].baseline_cost, Some(777.0));
+
+        let path = std::env::temp_dir().join(format!("neramit-export-test-{}.xlsx", std::process::id()));
+        write_xlsx(&path, &data).unwrap();
+        let sheets = crate::boq::read_xlsx(&std::fs::read(&path).unwrap()).unwrap();
+        let _ = std::fs::remove_file(&path);
+        // Tasks, Resources, Project + S-Curve + Payment Schedule
+        assert!(sheets.len() >= 5, "{:?}", sheets.iter().map(|s| &s.name).collect::<Vec<_>>());
+        let has_num = |s: &crate::boq::Sheet, v: f64| s.rows.iter().flatten().any(|c| matches!(c, crate::boq::Val::Num(x) if (*x - v).abs() < 1e-6));
+        // the task sheet holds fixed costs and the baseline cost
+        assert!(sheets.iter().any(|s| has_num(s, 3000.0) && has_num(s, 777.0)));
+        // the payment sheet holds the contract value
+        assert!(sheets.iter().any(|s| has_num(s, 100_000.0)));
+        assert!(sheets.iter().all(|s| !s.name.contains('/')));
+    }
 
     #[test]
     fn last_page_keeps_room_for_signatures() {

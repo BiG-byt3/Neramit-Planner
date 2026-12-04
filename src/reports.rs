@@ -87,6 +87,7 @@ const GREY: Color32 = Color32::from_rgb(0xA5, 0xA5, 0xA5);
 pub fn report_view(app: &mut App, ui: &mut Ui, area: Rect) {
     ui.painter().rect_filled(area, 0.0, Color32::WHITE);
     let kind = app.report;
+    let mut jump: Option<u32> = None;
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area.shrink2(Vec2::new(24.0, 12.0))).layout(egui::Layout::top_down(egui::Align::LEFT)));
     egui::ScrollArea::both().id_salt(("report", kind as u8)).auto_shrink([false, false]).show(&mut child, |ui| {
         ui.add_space(6.0);
@@ -95,19 +96,37 @@ pub fn report_view(app: &mut App, ui: &mut Ui, area: Rect) {
         let title = if app.doc.title.trim().is_empty() { String::new() } else { crate::thai::shape(&app.doc.title).to_string() };
         ui.label(RichText::new(format!("{title}   {} - {}", app.fmt_date(app.doc.start), app.fmt_finish(app.doc.finish_date()))).color(theme::TEXT_DIM));
         ui.add_space(10.0);
-        match kind {
+        jump = match kind {
             ReportKind::ProjectOverview => project_overview(app, ui),
             ReportKind::CostOverview => cost_overview(app, ui),
-            ReportKind::WorkOverview => work_overview(app, ui),
+            ReportKind::WorkOverview => {
+                work_overview(app, ui);
+                None
+            }
             ReportKind::UpcomingTasks => upcoming(app, ui),
-            ReportKind::Burndown => burndown(app, ui),
-            ReportKind::ResourceOverview => resource_overview(app, ui),
+            ReportKind::Burndown => {
+                burndown(app, ui);
+                None
+            }
+            ReportKind::ResourceOverview => {
+                resource_overview(app, ui);
+                None
+            }
             ReportKind::OverallocatedResources => overallocated(app, ui),
-            ReportKind::CashFlow => cash_flow(app, ui),
+            ReportKind::CashFlow => {
+                cash_flow(app, ui);
+                None
+            }
             ReportKind::CostOverruns => cost_overruns(app, ui),
-            ReportKind::EarnedValue => earned_value(app, ui),
+            ReportKind::EarnedValue => {
+                earned_value(app, ui);
+                None
+            }
             ReportKind::TaskCostOverview => task_cost(app, ui),
-            ReportKind::ResourceCostOverview => resource_cost(app, ui),
+            ReportKind::ResourceCostOverview => {
+                resource_cost(app, ui);
+                None
+            }
             ReportKind::CriticalTasks => task_list(app, ui, "Critical tasks that are not complete.", |_, t| t.critical && t.percent_complete < 100 && !t.is_summary),
             ReportKind::LateTasks => {
                 let today = app.status_instant().date();
@@ -117,15 +136,27 @@ pub fn report_view(app: &mut App, ui: &mut Ui, area: Rect) {
             ReportKind::SlippingTasks => task_list(app, ui, "Tasks finishing after their baseline finish.", |_, t| {
                 !t.is_summary && t.percent_complete < 100 && t.baseline(0).and_then(|b| b.finish).zip(t.finish_dt).map(|(b, f)| f > b).unwrap_or(false)
             }),
-            ReportKind::BoardStatus => board_status(app, ui),
-            ReportKind::GettingStarted => getting_started(ui),
+            ReportKind::BoardStatus => {
+                board_status(app, ui);
+                None
+            }
+            ReportKind::GettingStarted => {
+                getting_started(ui);
+                None
+            }
             ReportKind::CustomTable => custom_table(app, ui),
-            ReportKind::Comparison => crate::compare::comparison_page(app, ui),
+            ReportKind::Comparison => {
+                crate::compare::comparison_page(app, ui);
+                None
+            }
             ReportKind::SCurve => s_curve(app, ui),
             ReportKind::Payments => payment_schedule(app, ui),
-        }
+        };
         ui.add_space(30.0);
     });
+    if let Some(uid) = jump {
+        app.jump_to_task_uid(uid);
+    }
 }
 
 // ================================================================ building blocks
@@ -156,19 +187,40 @@ fn kpis(ui: &mut Ui, items: &[(String, &str)]) {
 
 /// A table with a header row (right-aligned columns after the first two).
 fn table(ui: &mut Ui, id: &str, headers: &[&str], rows: &[Vec<String>]) {
+    task_table(ui, id, headers, rows, &[]);
+}
+
+/// A table whose rows can optionally link to a task UID; clicking the first column jumps to that task.
+fn task_table(ui: &mut Ui, id: &str, headers: &[&str], rows: &[Vec<String>], uids: &[Option<u32>]) -> Option<u32> {
     if rows.is_empty() {
         note(ui, "There is nothing to show.");
-        return;
+        return None;
     }
+    let mut clicked_uid: Option<u32> = None;
     egui::Grid::new(id).striped(true).spacing([18.0, 4.0]).show(ui, |ui| {
         for h in headers {
             ui.label(RichText::new(tr(h)).strong().color(theme::GREEN));
         }
         ui.end_row();
-        for r in rows.iter().take(500) {
+        for (row_idx, r) in rows.iter().take(500).enumerate() {
+            let uid = uids.get(row_idx).copied().flatten();
             for (k, c) in r.iter().enumerate() {
                 let text = crate::thai::shape(c).to_string();
-                if k >= 2 {
+                if k == 0 {
+                    if let Some(u) = uid {
+                        let resp = ui.add(egui::Label::new(RichText::new(text).color(theme::TEXT)).sense(Sense::click()));
+                        if resp.hovered() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                            let ul = resp.rect;
+                            ui.painter().line_segment([Pos2::new(ul.left(), ul.bottom()), Pos2::new(ul.right(), ul.bottom())], Stroke::new(1.0, theme::GREEN));
+                        }
+                        if resp.on_hover_text(tr("Click to go to task")).clicked() {
+                            clicked_uid = Some(u);
+                        }
+                    } else {
+                        ui.label(text);
+                    }
+                } else if k >= 2 {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(text);
                     });
@@ -179,12 +231,34 @@ fn table(ui: &mut Ui, id: &str, headers: &[&str], rows: &[Vec<String>]) {
             ui.end_row();
         }
     });
+    clicked_uid
 }
 
-/// Grouped vertical bars: one group per label, one bar per series.
+/// Draw a floating tooltip near the pointer for a hovered chart column or point.
+fn chart_tooltip(ui: &Ui, id: egui::Id, title: &str, items: &[(&str, Color32, String)]) {
+    egui::Tooltip::always_open(ui.ctx().clone(), ui.layer_id(), id, egui::PopupAnchor::Pointer).show(|ui| {
+        ui.set_min_width(140.0);
+        ui.label(RichText::new(crate::thai::shape(title).to_string()).strong().color(theme::TEXT));
+        ui.add_space(2.0);
+        for (name, col, val) in items {
+            ui.horizontal(|ui| {
+                let (dot, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+                ui.painter().rect_filled(dot.shrink(1.0), 2.0, *col);
+                ui.label(RichText::new(format!("{}:", tr(name))).color(theme::TEXT_DIM));
+                ui.label(RichText::new(crate::thai::shape(val).to_string()).strong().color(theme::TEXT));
+            });
+        }
+    });
+}
+
+/// Grouped vertical bars: one group per label, one bar per series, with interactive hover tooltip.
 fn bar_chart(ui: &mut Ui, h: f32, labels: &[String], series: &[(&str, Color32, Vec<f64>)], fmt: impl Fn(f64) -> String) {
+    bar_chart_with_tip(ui, h, labels, series, &fmt, &fmt);
+}
+
+fn bar_chart_with_tip(ui: &mut Ui, h: f32, labels: &[String], series: &[(&str, Color32, Vec<f64>)], axis_fmt: &dyn Fn(f64) -> String, tip_fmt: &dyn Fn(f64) -> String) {
     let w = ui.available_width().min(960.0);
-    let (r, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
     let p = ui.painter_at(r);
     let plot = Rect::from_min_max(Pos2::new(r.left() + 70.0, r.top() + 22.0), Pos2::new(r.right() - 10.0, r.bottom() - 46.0));
     // (an axis of 0 % - 100 % for percentages, at least 1 otherwise)
@@ -204,13 +278,22 @@ fn bar_chart(ui: &mut Ui, h: f32, labels: &[String], series: &[(&str, Color32, V
         let v = max * k as f64 / 4.0;
         let y = plot.bottom() - plot.height() * k as f32 / 4.0;
         p.line_segment([Pos2::new(plot.left(), y), Pos2::new(plot.right(), y)], Stroke::new(1.0_f32, Color32::from_rgb(0xE6, 0xE6, 0xE6)));
-        p.text(Pos2::new(plot.left() - 6.0, y), Align2::RIGHT_CENTER, fmt(v), FontId::proportional(10.0), theme::TEXT_DIM);
+        p.text(Pos2::new(plot.left() - 6.0, y), Align2::RIGHT_CENTER, axis_fmt(v), FontId::proportional(10.0), theme::TEXT_DIM);
     }
     let n = labels.len().max(1);
     let gw = plot.width() / n as f32;
+    let hovered_k = if !labels.is_empty() {
+        resp.hover_pos().filter(|pos| plot.contains(*pos)).map(|pos| (((pos.x - plot.left()) / gw).floor() as isize).clamp(0, labels.len() as isize - 1) as usize)
+    } else {
+        None
+    };
+    if let Some(k) = hovered_k {
+        let band = Rect::from_min_max(Pos2::new(plot.left() + gw * k as f32, plot.top()), Pos2::new(plot.left() + gw * (k + 1) as f32, plot.bottom()));
+        p.rect_filled(band, 0.0, Color32::from_rgba_unmultiplied(0x2E, 0x77, 0x32, 0x14));
+    }
     let bw = (gw * 0.7 / series.len().max(1) as f32).min(40.0);
     for (k, label) in labels.iter().enumerate() {
-        let gx = plot.left() + gw * k as f32 + (gw - bw * series.len() as f32) / 2.0;
+        let gx = plot.left() + gw * k as f32 + (gw - bw * series.len().max(1) as f32) / 2.0;
         for (s, (_, col, vals)) in series.iter().enumerate() {
             let v = vals.get(k).copied().unwrap_or(0.0).max(0.0);
             let bh = (v / max) as f32 * plot.height();
@@ -225,12 +308,20 @@ fn bar_chart(ui: &mut Ui, h: f32, labels: &[String], series: &[(&str, Color32, V
         lp.text(Pos2::new(plot.left() + gw * (k as f32 + 0.5), plot.bottom() + 6.0), Align2::CENTER_TOP, text, FontId::proportional(10.5), theme::TEXT);
     }
     p.line_segment([Pos2::new(plot.left(), plot.bottom()), Pos2::new(plot.right(), plot.bottom())], Stroke::new(1.0_f32, theme::TEXT_DIM));
+    if let Some(k) = hovered_k {
+        let items: Vec<(&str, Color32, String)> = series.iter().filter_map(|(name, col, vals)| vals.get(k).map(|v| (*name, *col, tip_fmt(*v)))).collect();
+        chart_tooltip(ui, resp.id.with("bar_tip"), &labels[k], &items);
+    }
 }
 
-/// Lines over time (one point per period label).
+/// Lines over time (one point per period label), with crosshair and hover tooltip.
 fn line_chart(ui: &mut Ui, h: f32, labels: &[String], series: &[(&str, Color32, Vec<f64>)], fmt: impl Fn(f64) -> String) {
+    line_chart_with_tip(ui, h, labels, series, &fmt, &fmt);
+}
+
+fn line_chart_with_tip(ui: &mut Ui, h: f32, labels: &[String], series: &[(&str, Color32, Vec<f64>)], axis_fmt: &dyn Fn(f64) -> String, tip_fmt: &dyn Fn(f64) -> String) {
     let w = ui.available_width().min(960.0);
-    let (r, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
     let p = ui.painter_at(r);
     let plot = Rect::from_min_max(Pos2::new(r.left() + 70.0, r.top() + 22.0), Pos2::new(r.right() - 10.0, r.bottom() - 30.0));
     let max = series.iter().flat_map(|s| s.2.iter().copied()).fold(0.0_f64, f64::max).max(1e-9);
@@ -246,10 +337,11 @@ fn line_chart(ui: &mut Ui, h: f32, labels: &[String], series: &[(&str, Color32, 
         let v = max * k as f64 / 4.0;
         let y = plot.bottom() - plot.height() * k as f32 / 4.0;
         p.line_segment([Pos2::new(plot.left(), y), Pos2::new(plot.right(), y)], Stroke::new(1.0_f32, Color32::from_rgb(0xE6, 0xE6, 0xE6)));
-        p.text(Pos2::new(plot.left() - 6.0, y), Align2::RIGHT_CENTER, fmt(v), FontId::proportional(10.0), theme::TEXT_DIM);
+        p.text(Pos2::new(plot.left() - 6.0, y), Align2::RIGHT_CENTER, axis_fmt(v), FontId::proportional(10.0), theme::TEXT_DIM);
     }
     let n = labels.len().max(2);
     let x_of = |k: usize| plot.left() + plot.width() * k as f32 / (n - 1) as f32;
+    let y_of = |v: f64| plot.bottom() - (v / max) as f32 * plot.height();
     let step = (labels.len() / 12).max(1);
     for (k, l) in labels.iter().enumerate() {
         if k % step == 0 {
@@ -258,12 +350,35 @@ fn line_chart(ui: &mut Ui, h: f32, labels: &[String], series: &[(&str, Color32, 
         }
     }
     for (_, col, vals) in series {
-        let pts: Vec<Pos2> = vals.iter().enumerate().map(|(k, v)| Pos2::new(x_of(k), plot.bottom() - (v / max) as f32 * plot.height())).collect();
+        let pts: Vec<Pos2> = vals.iter().enumerate().map(|(k, v)| Pos2::new(x_of(k), y_of(*v))).collect();
         if pts.len() >= 2 {
             p.add(egui::Shape::line(pts, Stroke::new(2.0_f32, *col)));
+        } else if pts.len() == 1 {
+            p.circle_filled(pts[0], 3.5, *col);
         }
     }
     p.line_segment([Pos2::new(plot.left(), plot.bottom()), Pos2::new(plot.right(), plot.bottom())], Stroke::new(1.0_f32, theme::TEXT_DIM));
+    if !labels.is_empty() {
+        if let Some(pos) = resp.hover_pos().filter(|pos| plot.expand2(Vec2::new(6.0, 4.0)).contains(*pos)) {
+            let frac = ((pos.x - plot.left()) / plot.width().max(1.0)).clamp(0.0, 1.0);
+            let k = (frac * (n - 1) as f32).round() as usize;
+            let k = k.min(labels.len() - 1);
+            let x = x_of(k);
+            p.line_segment([Pos2::new(x, plot.top()), Pos2::new(x, plot.bottom())], Stroke::new(1.0_f32, Color32::from_rgb(0x99, 0x99, 0x99)));
+            let mut items = Vec::new();
+            for (name, col, vals) in series {
+                if let Some(&v) = vals.get(k) {
+                    let pt = Pos2::new(x, y_of(v));
+                    p.circle_filled(pt, 4.5, Color32::WHITE);
+                    p.circle_filled(pt, 3.2, *col);
+                    items.push((*name, *col, tip_fmt(v)));
+                }
+            }
+            if !items.is_empty() {
+                chart_tooltip(ui, resp.id.with("line_tip"), &labels[k], &items);
+            }
+        }
+    }
 }
 
 // ================================================================ numbers
@@ -368,7 +483,7 @@ fn month_label(app: &App, d: NaiveDate) -> String {
 
 // ================================================================ reports
 
-fn project_overview(app: &App, ui: &mut Ui) {
+fn project_overview(app: &App, ui: &mut Ui) -> Option<u32> {
     let ps = app.project_summary();
     let lv = leaves(app);
     let today = app.status_instant().date();
@@ -379,27 +494,30 @@ fn project_overview(app: &App, ui: &mut Ui) {
     let tops = top(app);
     let labels: Vec<String> = tops.iter().map(|t| t.name.clone()).collect();
     bar_chart(ui, 240.0, &labels, &[("% Complete", theme::GREEN, tops.iter().map(|t| t.percent_complete as f64).collect())], |v| format!("{v:.0}%"));
+    let mut jump = None;
     heading(ui, "Milestones due");
-    let rows: Vec<Vec<String>> = lv.iter().filter(|t| t.is_milestone() && t.percent_complete < 100).take(20).map(|t| vec![t.name.clone(), app.fmt_finish(t.finish)]).collect();
-    table(ui, "po_ms", &["Name", "Finish"], &rows);
+    let ms_tasks: Vec<&Task> = lv.iter().copied().filter(|t| t.is_milestone() && t.percent_complete < 100).take(20).collect();
+    let rows: Vec<Vec<String>> = ms_tasks.iter().map(|t| vec![t.name.clone(), app.fmt_finish(t.finish)]).collect();
+    let uids: Vec<Option<u32>> = ms_tasks.iter().map(|t| Some(t.uid)).collect();
+    jump = jump.or(task_table(ui, "po_ms", &["Name", "Finish"], &rows, &uids));
     heading(ui, "Late tasks");
-    let rows: Vec<Vec<String>> = lv
+    let late_tasks: Vec<&Task> = lv.iter().copied().filter(|t| t.percent_complete < 100 && t.finish < today).take(20).collect();
+    let rows: Vec<Vec<String>> = late_tasks
         .iter()
-        .filter(|t| t.percent_complete < 100 && t.finish < today)
-        .take(20)
         .map(|t| vec![t.name.clone(), app.fmt_date(t.start), app.fmt_finish(t.finish), format!("{}%", t.percent_complete), app.doc.resource_names(t)])
         .collect();
-    table(ui, "po_late", &["Name", "Start", "Finish", "% Complete", "Resource Names"], &rows);
+    let uids: Vec<Option<u32>> = late_tasks.iter().map(|t| Some(t.uid)).collect();
+    jump.or(task_table(ui, "po_late", &["Name", "Start", "Finish", "% Complete", "Resource Names"], &rows, &uids))
 }
 
-fn cost_overview(app: &App, ui: &mut Ui) {
+fn cost_overview(app: &App, ui: &mut Ui) -> Option<u32> {
     let ps = app.project_summary();
     kpis(ui, &[(money(ps.cost), "Cost"), (money(ps.cost - ps.actual_cost), "Remaining Cost"), (money(ps.actual_cost), "Actual Cost"), (format!("{}%", ps.percent_complete), "% complete")]);
     baht_words(ui, "Cost", ps.cost);
     heading(ui, "Cost status");
     let tops = top(app);
     let labels: Vec<String> = tops.iter().map(|t| t.name.clone()).collect();
-    bar_chart(
+    bar_chart_with_tip(
         ui,
         260.0,
         &labels,
@@ -408,11 +526,13 @@ fn cost_overview(app: &App, ui: &mut Ui) {
             ("Remaining Cost", ORANGE, tops.iter().map(|t| (t.cost - t.actual_cost).max(0.0)).collect()),
             ("Baseline Cost", GREY, tops.iter().map(|t| baseline_cost(t)).collect()),
         ],
-        money_axis,
+        &money_axis,
+        &money,
     );
     heading(ui, "Cost details");
     let rows: Vec<Vec<String>> = tops.iter().map(|t| vec![t.name.clone(), String::new(), money(t.actual_cost), money((t.cost - t.actual_cost).max(0.0)), money(baseline_cost(t)), money(t.cost), money(t.cost - baseline_cost(t))]).collect();
-    table(ui, "co_t", &["Name", "", "Actual Cost", "Remaining Cost", "Baseline Cost", "Cost", "Cost Variance"], &rows);
+    let uids: Vec<Option<u32>> = tops.iter().map(|t| Some(t.uid)).collect();
+    task_table(ui, "co_t", &["Name", "", "Actual Cost", "Remaining Cost", "Baseline Cost", "Cost", "Cost Variance"], &rows, &uids)
 }
 
 fn work_overview(app: &App, ui: &mut Ui) {
@@ -439,23 +559,26 @@ fn work_overview(app: &App, ui: &mut Ui) {
     bar_chart(ui, 220.0, &labels, &[("Work", theme::GREEN, res.iter().map(|r| hours(r.work_min)).collect())], hrs);
 }
 
-fn upcoming(app: &App, ui: &mut Ui) {
+fn upcoming(app: &App, ui: &mut Ui) -> Option<u32> {
     let today = app.status_instant().date();
     let end = today + chrono::Duration::days(7);
     let lv = leaves(app);
+    let mut jump = None;
     heading(ui, "Work completed this week");
-    let rows: Vec<Vec<String>> = lv.iter().filter(|t| t.actual_finish.map(|f| f.date() >= today - chrono::Duration::days(7) && f.date() <= today).unwrap_or(false)).map(|t| vec![t.name.clone(), app.fmt_finish(t.finish), "100%".into()]).collect();
-    table(ui, "up_done", &["Name", "Finish", "% Complete"], &rows);
+    let done: Vec<&Task> = lv.iter().copied().filter(|t| t.actual_finish.map(|f| f.date() >= today - chrono::Duration::days(7) && f.date() <= today).unwrap_or(false)).collect();
+    let rows: Vec<Vec<String>> = done.iter().map(|t| vec![t.name.clone(), app.fmt_finish(t.finish), "100%".into()]).collect();
+    let uids: Vec<Option<u32>> = done.iter().map(|t| Some(t.uid)).collect();
+    jump = jump.or(task_table(ui, "up_done", &["Name", "Finish", "% Complete"], &rows, &uids));
     heading(ui, "Tasks starting soon");
-    let rows: Vec<Vec<String>> = lv
-        .iter()
-        .filter(|t| t.percent_complete < 100 && t.start >= today && t.start <= end)
-        .map(|t| vec![t.name.clone(), app.fmt_date(t.start), app.fmt_finish(t.finish), app.doc.resource_names(t)])
-        .collect();
-    table(ui, "up_soon", &["Name", "Start", "Finish", "Resource Names"], &rows);
+    let soon: Vec<&Task> = lv.iter().copied().filter(|t| t.percent_complete < 100 && t.start >= today && t.start <= end).collect();
+    let rows: Vec<Vec<String>> = soon.iter().map(|t| vec![t.name.clone(), app.fmt_date(t.start), app.fmt_finish(t.finish), app.doc.resource_names(t)]).collect();
+    let uids: Vec<Option<u32>> = soon.iter().map(|t| Some(t.uid)).collect();
+    jump = jump.or(task_table(ui, "up_soon", &["Name", "Start", "Finish", "Resource Names"], &rows, &uids));
     heading(ui, "Tasks in progress");
-    let rows: Vec<Vec<String>> = lv.iter().filter(|t| t.percent_complete > 0 && t.percent_complete < 100).map(|t| vec![t.name.clone(), app.fmt_finish(t.finish), format!("{}%", t.percent_complete)]).collect();
-    table(ui, "up_prog", &["Name", "Finish", "% Complete"], &rows);
+    let prog: Vec<&Task> = lv.iter().copied().filter(|t| t.percent_complete > 0 && t.percent_complete < 100).collect();
+    let rows: Vec<Vec<String>> = prog.iter().map(|t| vec![t.name.clone(), app.fmt_finish(t.finish), format!("{}%", t.percent_complete)]).collect();
+    let uids: Vec<Option<u32>> = prog.iter().map(|t| Some(t.uid)).collect();
+    jump.or(task_table(ui, "up_prog", &["Name", "Finish", "% Complete"], &rows, &uids))
 }
 
 fn burndown(app: &App, ui: &mut Ui) {
@@ -533,23 +656,21 @@ fn resource_overview(app: &App, ui: &mut Ui) {
     table(ui, "ro_t", &["Name", "Type", "Actual Work", "Remaining Work", "Cost", "Overallocated"], &rows);
 }
 
-fn overallocated(app: &App, ui: &mut Ui) {
+fn overallocated(app: &App, ui: &mut Ui) -> Option<u32> {
     let res: Vec<&crate::model::Resource> = app.doc.resources.iter().filter(|r| r.overallocated).collect();
     if res.is_empty() {
         note(ui, "No resource is overallocated.");
-        return;
+        return None;
     }
+    let mut jump = None;
     for r in res {
         heading(ui, &crate::thai::shape(&r.name));
-        let rows: Vec<Vec<String>> = app
-            .doc
-            .tasks
-            .iter()
-            .filter(|t| !t.is_summary && t.overallocated && t.assignments.iter().any(|a| a.res_uid == r.uid))
-            .map(|t| vec![t.name.clone(), app.fmt_date(t.start), app.fmt_finish(t.finish), hrs(hours(t.work_min))])
-            .collect();
-        table(ui, &format!("oa_{}", r.uid), &["Name", "Start", "Finish", "Work"], &rows);
+        let tasks: Vec<&Task> = app.doc.tasks.iter().filter(|t| !t.is_summary && t.overallocated && t.assignments.iter().any(|a| a.res_uid == r.uid)).collect();
+        let rows: Vec<Vec<String>> = tasks.iter().map(|t| vec![t.name.clone(), app.fmt_date(t.start), app.fmt_finish(t.finish), hrs(hours(t.work_min))]).collect();
+        let uids: Vec<Option<u32>> = tasks.iter().map(|t| Some(t.uid)).collect();
+        jump = jump.or(task_table(ui, &format!("oa_{}", r.uid), &["Name", "Start", "Finish", "Work"], &rows, &uids));
     }
+    jump
 }
 
 fn cash_flow(app: &App, ui: &mut Ui) {
@@ -567,23 +688,158 @@ fn cash_flow(app: &App, ui: &mut Ui) {
     }
     let labels: Vec<String> = ms.iter().map(|d| month_label(app, *d)).collect();
     heading(ui, "Cost by month");
-    bar_chart(ui, 260.0, &labels, &[("Cost", BLUE, cost.clone())], money_axis);
+    bar_chart_with_tip(ui, 260.0, &labels, &[("Cost", BLUE, cost.clone())], &money_axis, &money);
     heading(ui, "Cumulative Cost");
-    line_chart(ui, 240.0, &labels, &[("Cumulative Cost", ORANGE, cum.clone())], money_axis);
+    line_chart_with_tip(ui, 240.0, &labels, &[("Cumulative Cost", ORANGE, cum.clone())], &money_axis, &money);
     let rows: Vec<Vec<String>> = ms.iter().zip(cost.iter().zip(cum.iter())).map(|(m, (c, a))| vec![month_label(app, *m), String::new(), money(*c), money(*a)]).collect();
     table(ui, "cf_t", &["Month", "", "Cost", "Cumulative Cost"], &rows);
 }
 
-fn cost_overruns(app: &App, ui: &mut Ui) {
+fn cost_overruns(app: &App, ui: &mut Ui) -> Option<u32> {
     let lv = leaves(app);
-    let over: Vec<&&Task> = lv.iter().filter(|t| t.cost - baseline_cost(t) > 0.005 && baseline_cost(t) > 0.0).collect();
+    let over: Vec<&Task> = lv.iter().copied().filter(|t| t.cost - baseline_cost(t) > 0.005 && baseline_cost(t) > 0.0).collect();
     kpis(ui, &[(over.len().to_string(), "Tasks over budget"), (money(over.iter().map(|t| t.cost - baseline_cost(t)).sum()), "Cost Variance")]);
     heading(ui, "Task cost variance");
     let rows: Vec<Vec<String>> = over.iter().map(|t| vec![t.name.clone(), String::new(), money(baseline_cost(t)), money(t.cost), money(t.cost - baseline_cost(t))]).collect();
-    table(ui, "ov_t", &["Name", "", "Baseline Cost", "Cost", "Cost Variance"], &rows);
+    let uids: Vec<Option<u32>> = over.iter().map(|t| Some(t.uid)).collect();
+    let jump = task_table(ui, "ov_t", &["Name", "", "Baseline Cost", "Cost", "Cost Variance"], &rows, &uids);
     if lv.iter().all(|t| t.baseline(0).is_none()) {
         note(ui, "Set a baseline (Project > Set Baseline) to compare costs with it.");
     }
+    jump
+}
+
+/// Share of a `[s..=f]` span completed before exclusive boundary `end_excl` (working days).
+fn span_share_upto(cal: &crate::model::Calendar, s: NaiveDate, f: NaiveDate, end_excl: NaiveDate) -> f64 {
+    let f = f.max(s);
+    if end_excl <= s {
+        return 0.0;
+    }
+    let finish_excl = f + chrono::Duration::days(1);
+    if end_excl >= finish_excl {
+        return 1.0;
+    }
+    let total = day_count(cal, s, f);
+    if total == 0 {
+        let all = (finish_excl - s).num_days().max(1) as f64;
+        return ((end_excl - s).num_days().max(0) as f64 / all).min(1.0);
+    }
+    let upto = (end_excl - chrono::Duration::days(1)).min(f);
+    if upto < s {
+        0.0
+    } else {
+        day_count(cal, s, upto) as f64 / total as f64
+    }
+}
+
+/// Actual execution span of a task for time-phased EV / AC distribution.
+fn actual_span(t: &Task, status: NaiveDate) -> (NaiveDate, NaiveDate) {
+    let s = t.actual_start.map(|d| d.date()).unwrap_or(t.start);
+    let f = if t.percent_complete >= 100 { t.actual_finish.map(|d| d.date()).unwrap_or(t.finish) } else { status.max(s) };
+    (s, f.max(s))
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct EarnedValueData {
+    pub months: Vec<NaiveDate>,
+    pub pv: f64,
+    pub ev: f64,
+    pub ac: f64,
+    pub spi: f64,
+    pub cpi: f64,
+    pub eac: f64,
+    pub pvs: Vec<f64>,
+    pub evs: Vec<f64>,
+    pub acs: Vec<f64>,
+}
+
+/// Compute Earned Value KPIs and monthly cumulative PV / EV / AC curves.
+pub(crate) fn compute_earned_value(doc: &crate::model::Project, status: NaiveDate) -> EarnedValueData {
+    let lv: Vec<&Task> = doc.tasks.iter().filter(|t| !t.is_summary && t.active).collect();
+    let cal = &doc.calendar;
+    // span covers both scheduled/actual dates and baseline dates
+    let mut lo = doc.start;
+    let mut hi = doc.start;
+    for t in &lv {
+        lo = lo.min(t.start);
+        hi = hi.max(t.finish);
+        if let Some(a) = t.actual_start {
+            lo = lo.min(a.date());
+        }
+        if let Some(a) = t.actual_finish {
+            hi = hi.max(a.date());
+        }
+        if let Some(b) = t.baseline(0) {
+            if let Some(bs) = b.start {
+                lo = lo.min(bs.date());
+            }
+            if let Some(bf) = b.finish {
+                hi = hi.max(bf.date());
+            }
+        }
+    }
+    let mut d = NaiveDate::from_ymd_opt(lo.year(), lo.month(), 1).unwrap_or(lo);
+    let mut ms = Vec::new();
+    while d <= hi && ms.len() < 60 {
+        ms.push(d);
+        d = if d.month() == 12 { NaiveDate::from_ymd_opt(d.year() + 1, 1, 1).unwrap() } else { NaiveDate::from_ymd_opt(d.year(), d.month() + 1, 1).unwrap() };
+    }
+    if ms.is_empty() {
+        ms.push(NaiveDate::from_ymd_opt(doc.start.year(), doc.start.month(), 1).unwrap_or(doc.start));
+    }
+
+    let pv_at = |end_excl: NaiveDate| -> f64 {
+        lv.iter()
+            .filter_map(|t| {
+                let b = t.baseline(0)?;
+                let (bs, bf) = (b.start?.date(), b.finish?.date());
+                Some(b.cost.unwrap_or(0.0) * span_share_upto(cal, bs, bf, end_excl))
+            })
+            .sum()
+    };
+    let ev_at = |end_excl: NaiveDate| -> f64 {
+        lv.iter()
+            .filter(|t| t.percent_complete > 0)
+            .map(|t| {
+                let (s, f) = actual_span(t, status);
+                baseline_cost(t) * (t.percent_complete.min(100) as f64 / 100.0) * span_share_upto(cal, s, f, end_excl)
+            })
+            .sum()
+    };
+    let ac_at = |end_excl: NaiveDate| -> f64 {
+        lv.iter()
+            .filter(|t| t.actual_cost > 0.0)
+            .map(|t| {
+                let (s, f) = actual_span(t, status);
+                t.actual_cost * span_share_upto(cal, s, f, end_excl)
+            })
+            .sum()
+    };
+
+    let after_status = status + chrono::Duration::days(1);
+    let pv = pv_at(after_status);
+    let ev: f64 = lv.iter().map(|t| baseline_cost(t) * t.percent_complete.min(100) as f64 / 100.0).sum();
+    let ac: f64 = lv.iter().map(|t| t.actual_cost).sum();
+    let bac: f64 = lv.iter().map(|t| baseline_cost(t)).sum();
+    let spi = if pv > 0.0 { ev / pv } else { 0.0 };
+    let cpi = if ac > 0.0 { ev / ac } else { 0.0 };
+    let eac = if cpi > 0.0 { bac / cpi } else { bac };
+
+    let next_m = |m: NaiveDate| {
+        if m.month() == 12 { NaiveDate::from_ymd_opt(m.year() + 1, 1, 1).unwrap() } else { NaiveDate::from_ymd_opt(m.year(), m.month() + 1, 1).unwrap() }
+    };
+    let pvs: Vec<f64> = ms.iter().map(|&m| pv_at(next_m(m))).collect();
+    let mut evs = Vec::new();
+    let mut acs = Vec::new();
+    for &m in &ms {
+        if m > status {
+            break;
+        }
+        let end_excl = next_m(m).min(after_status);
+        evs.push(ev_at(end_excl));
+        acs.push(ac_at(end_excl));
+    }
+    EarnedValueData { months: ms, pv, ev, ac, spi, cpi, eac, pvs, evs, acs }
 }
 
 fn earned_value(app: &App, ui: &mut Ui) {
@@ -593,48 +849,34 @@ fn earned_value(app: &App, ui: &mut Ui) {
         return;
     }
     let status = app.status_instant().date();
-    // planned value at a date: the baseline cost due by then (spread over the baseline dates)
-    let pv_at = |d: NaiveDate| -> f64 {
-        lv.iter()
-            .filter_map(|t| {
-                let b = t.baseline(0)?;
-                let (bs, bf) = (b.start?.date(), b.finish?.date());
-                let mut bt = (*t).clone();
-                bt.start = bs;
-                bt.finish = bf;
-                Some(b.cost.unwrap_or(0.0) * share(app, &bt, bs.min(app.doc.start), d + chrono::Duration::days(1)))
-            })
-            .sum()
-    };
-    let ev: f64 = lv.iter().map(|t| baseline_cost(t) * t.percent_complete as f64 / 100.0).sum();
-    let ac: f64 = lv.iter().map(|t| t.actual_cost).sum();
-    let pv = pv_at(status);
-    let bac: f64 = lv.iter().map(|t| baseline_cost(t)).sum();
-    let spi = if pv > 0.0 { ev / pv } else { 0.0 };
-    let cpi = if ac > 0.0 { ev / ac } else { 0.0 };
-    let eac = if cpi > 0.0 { bac / cpi } else { bac };
-    kpis(ui, &[(money(pv), "Planned Value - PV (BCWS)"), (money(ev), "Earned Value - EV (BCWP)"), (money(ac), "AC (ACWP)")]);
-    kpis(ui, &[(format!("{spi:.2}"), "SPI"), (format!("{cpi:.2}"), "CPI"), (money(ev - pv), "SV"), (money(ev - ac), "CV"), (money(eac), "EAC")]);
+    let data = compute_earned_value(&app.doc, status);
+    kpis(ui, &[(money(data.pv), "Planned Value - PV (BCWS)"), (money(data.ev), "Earned Value - EV (BCWP)"), (money(data.ac), "AC (ACWP)")]);
+    kpis(ui, &[(format!("{:.2}", data.spi), "SPI"), (format!("{:.2}", data.cpi), "CPI"), (money(data.ev - data.pv), "SV"), (money(data.ev - data.ac), "CV"), (money(data.eac), "EAC")]);
     heading(ui, "Earned value over time");
-    let ms = months(app);
-    let labels: Vec<String> = ms.iter().map(|d| month_label(app, *d)).collect();
-    let pvs: Vec<f64> = ms.iter().enumerate().map(|(k, m)| pv_at(ms.get(k + 1).map(|n| *n - chrono::Duration::days(1)).unwrap_or(*m + chrono::Duration::days(30)))).collect();
-    let evs: Vec<f64> = ms.iter().take_while(|m| **m <= status).map(|_| ev).collect();
-    let acs: Vec<f64> = ms.iter().take_while(|m| **m <= status).map(|_| ac).collect();
-    line_chart(ui, 280.0, &labels, &[("Planned Value - PV (BCWS)", GREY, pvs), ("Earned Value - EV (BCWP)", BLUE, evs), ("AC (ACWP)", ORANGE, acs)], money_axis);
+    let labels: Vec<String> = data.months.iter().map(|d| month_label(app, *d)).collect();
+    line_chart_with_tip(
+        ui,
+        280.0,
+        &labels,
+        &[("Planned Value - PV (BCWS)", GREY, data.pvs), ("Earned Value - EV (BCWP)", BLUE, data.evs), ("AC (ACWP)", ORANGE, data.acs)],
+        &money_axis,
+        &money,
+    );
 }
 
-fn task_cost(app: &App, ui: &mut Ui) {
+fn task_cost(app: &App, ui: &mut Ui) -> Option<u32> {
     let ps = app.project_summary();
     kpis(ui, &[(money(ps.cost), "Cost"), (money(ps.actual_cost), "Actual Cost"), (money(ps.cost - ps.actual_cost), "Remaining Cost")]);
     baht_words(ui, "Cost", ps.cost);
     heading(ui, "Cost status");
-    let rows: Vec<Vec<String>> = top(app).iter().map(|t| vec![t.name.clone(), String::new(), money(t.fixed_cost), money(t.actual_cost), money((t.cost - t.actual_cost).max(0.0)), money(t.cost), money(baseline_cost(t)), money(t.cost - baseline_cost(t))]).collect();
-    table(ui, "tc_t", &["Name", "", "Fixed Cost", "Actual Cost", "Remaining Cost", "Cost", "Baseline Cost", "Cost Variance"], &rows);
-    heading(ui, "Cost distribution");
     let tops = top(app);
+    let rows: Vec<Vec<String>> = tops.iter().map(|t| vec![t.name.clone(), String::new(), money(t.fixed_cost), money(t.actual_cost), money((t.cost - t.actual_cost).max(0.0)), money(t.cost), money(baseline_cost(t)), money(t.cost - baseline_cost(t))]).collect();
+    let uids: Vec<Option<u32>> = tops.iter().map(|t| Some(t.uid)).collect();
+    let jump = task_table(ui, "tc_t", &["Name", "", "Fixed Cost", "Actual Cost", "Remaining Cost", "Cost", "Baseline Cost", "Cost Variance"], &rows, &uids);
+    heading(ui, "Cost distribution");
     let labels: Vec<String> = tops.iter().map(|t| t.name.clone()).collect();
-    bar_chart(ui, 240.0, &labels, &[("Cost", BLUE, tops.iter().map(|t| t.cost).collect())], money_axis);
+    bar_chart_with_tip(ui, 240.0, &labels, &[("Cost", BLUE, tops.iter().map(|t| t.cost).collect())], &money_axis, &money);
+    jump
 }
 
 fn resource_cost(app: &App, ui: &mut Ui) {
@@ -643,36 +885,38 @@ fn resource_cost(app: &App, ui: &mut Ui) {
     kpis(ui, &[(money(total), "Cost"), (res.len().to_string(), "Resources")]);
     heading(ui, "Cost status");
     let labels: Vec<String> = res.iter().map(|r| r.name.clone()).collect();
-    bar_chart(ui, 240.0, &labels, &[("Cost", BLUE, res.iter().map(|r| r.cost).collect())], money_axis);
+    bar_chart_with_tip(ui, 240.0, &labels, &[("Cost", BLUE, res.iter().map(|r| r.cost).collect())], &money_axis, &money);
     let rows: Vec<Vec<String>> = res.iter().map(|r| vec![r.name.clone(), tr(r.rtype.label()).to_string(), money(r.std_rate), money(r.cost_per_use), money(r.cost)]).collect();
     table(ui, "rc_t", &["Name", "Type", "Standard Rate", "Cost/Use", "Cost"], &rows);
 }
 
-fn task_list(app: &App, ui: &mut Ui, what: &str, keep: impl Fn(&App, &Task) -> bool) {
+fn task_list(app: &App, ui: &mut Ui, what: &str, keep: impl Fn(&App, &Task) -> bool) -> Option<u32> {
     note(ui, what);
-    let rows: Vec<Vec<String>> = app
-        .doc
-        .tasks
+    let tasks: Vec<&Task> = app.doc.tasks.iter().filter(|t| keep(app, t)).collect();
+    let rows: Vec<Vec<String>> = tasks
         .iter()
-        .filter(|t| keep(app, t))
         .map(|t| vec![t.name.clone(), app.fmt_date(t.start), app.fmt_finish(t.finish), app.task_duration_text(t), format!("{}%", t.percent_complete), app.doc.resource_names(t)])
         .collect();
+    let uids: Vec<Option<u32>> = tasks.iter().map(|t| Some(t.uid)).collect();
     kpis(ui, &[(rows.len().to_string(), "Tasks")]);
-    table(ui, "tl_t", &["Name", "Start", "Finish", "Duration", "% Complete", "Resource Names"], &rows);
+    task_table(ui, "tl_t", &["Name", "Start", "Finish", "Duration", "% Complete", "Resource Names"], &rows, &uids)
 }
 
-fn milestones(app: &App, ui: &mut Ui) {
+fn milestones(app: &App, ui: &mut Ui) -> Option<u32> {
     let today = app.status_instant().date();
     let ms: Vec<&Task> = app.doc.tasks.iter().filter(|t| t.is_milestone()).collect();
-    let late: Vec<&&Task> = ms.iter().filter(|t| t.percent_complete < 100 && t.finish < today).collect();
-    let soon: Vec<&&Task> = ms.iter().filter(|t| t.percent_complete < 100 && t.finish >= today).collect();
-    let done: Vec<&&Task> = ms.iter().filter(|t| t.percent_complete == 100).collect();
+    let late: Vec<&Task> = ms.iter().copied().filter(|t| t.percent_complete < 100 && t.finish < today).collect();
+    let soon: Vec<&Task> = ms.iter().copied().filter(|t| t.percent_complete < 100 && t.finish >= today).collect();
+    let done: Vec<&Task> = ms.iter().copied().filter(|t| t.percent_complete == 100).collect();
     kpis(ui, &[(late.len().to_string(), "Late milestones"), (soon.len().to_string(), "Milestones upcoming"), (done.len().to_string(), "Completed milestones")]);
+    let mut jump = None;
     for (title, list) in [("Late milestones", late), ("Milestones upcoming", soon), ("Completed milestones", done)] {
         heading(ui, title);
         let rows: Vec<Vec<String>> = list.iter().map(|t| vec![t.name.clone(), app.fmt_finish(t.finish), t.baseline(0).and_then(|b| b.finish).map(|f| app.fmt_finish(f.date())).unwrap_or_else(|| "NA".into())]).collect();
-        table(ui, &format!("ms_{title}"), &["Name", "Finish", "Baseline Finish"], &rows);
+        let uids: Vec<Option<u32>> = list.iter().map(|t| Some(t.uid)).collect();
+        jump = jump.or(task_table(ui, &format!("ms_{title}"), &["Name", "Finish", "Baseline Finish"], &rows, &uids));
     }
+    jump
 }
 
 fn board_status(app: &App, ui: &mut Ui) {
@@ -699,22 +943,38 @@ fn getting_started(ui: &mut Ui) {
     }
 }
 
-fn custom_table(app: &App, ui: &mut Ui) {
+fn custom_table(app: &App, ui: &mut Ui) -> Option<u32> {
     let cols: Vec<crate::app::TCol> = app.task_cols.iter().map(|c| c.0).filter(|c| !matches!(c, crate::app::TCol::Indicators | crate::app::TCol::Mode)).collect();
     let headers: Vec<String> = cols.iter().map(|c| app.col_title(*c)).collect();
-    let rows: Vec<Vec<String>> = app.visible_rows().into_iter().map(|i| cols.iter().map(|c| app.cell_text(i, *c)).collect()).collect();
+    let vis = app.visible_rows();
+    let rows: Vec<(u32, Vec<String>)> = vis.into_iter().map(|i| (app.doc.tasks[i].uid, cols.iter().map(|c| app.cell_text(i, *c)).collect())).collect();
+    let mut clicked = None;
     egui::Grid::new("custom_report").striped(true).spacing([18.0, 4.0]).show(ui, |ui| {
         for h in &headers {
             ui.label(RichText::new(h.as_str()).strong().color(theme::GREEN));
         }
         ui.end_row();
-        for r in rows.iter().take(2000) {
-            for c in r {
-                ui.label(crate::thai::shape(c).to_string());
+        for (uid, r) in rows.iter().take(2000) {
+            for (k, c) in r.iter().enumerate() {
+                let text = crate::thai::shape(c).to_string();
+                if k == 0 {
+                    let resp = ui.add(egui::Label::new(RichText::new(text).color(theme::TEXT)).sense(Sense::click()));
+                    if resp.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        let ul = resp.rect;
+                        ui.painter().line_segment([Pos2::new(ul.left(), ul.bottom()), Pos2::new(ul.right(), ul.bottom())], Stroke::new(1.0, theme::GREEN));
+                    }
+                    if resp.on_hover_text(tr("Click to go to task")).clicked() {
+                        clicked = Some(*uid);
+                    }
+                } else {
+                    ui.label(text);
+                }
             }
             ui.end_row();
         }
     });
+    clicked
 }
 
 // ================================================================ S-Curve
@@ -723,7 +983,7 @@ fn pct(v: f64) -> String {
     format!("{v:.2}%")
 }
 
-fn s_curve(app: &App, ui: &mut Ui) {
+fn s_curve(app: &App, ui: &mut Ui) -> Option<u32> {
     let id = egui::Id::unique("scurve_opts");
     let (mut basis, mut period) = ui.data_mut(|d| *d.get_persisted_mut_or(id, (0u8, 0u8)));
     ui.horizontal(|ui| {
@@ -744,7 +1004,7 @@ fn s_curve(app: &App, ui: &mut Ui) {
     ui.data_mut(|d| d.insert_persisted(id, (basis, period)));
     if app.doc.tasks.iter().all(|t| t.is_summary || !t.active) {
         note(ui, "There is nothing to show.");
-        return;
+        return None;
     }
     let status = app.status_instant().date();
     let sc = crate::scurve::compute(&app.doc, status, basis, period);
@@ -771,7 +1031,7 @@ fn s_curve(app: &App, ui: &mut Ui) {
     if let Some(c) = &sc.current {
         series.push(("Current schedule", ORANGE, c.clone()));
     }
-    line_chart(ui, 320.0, &labels, &series, |v| format!("{v:.0}%"));
+    line_chart_with_tip(ui, 320.0, &labels, &series, &|v| format!("{v:.0}%"), &pct);
     if !has_base {
         note(ui, "Set a baseline (Project > Set Baseline) to keep the plan fixed while the schedule changes.");
     }
@@ -793,19 +1053,20 @@ fn s_curve(app: &App, ui: &mut Ui) {
 
     heading(ui, "Weight and progress of each phase");
     let rows: Vec<Vec<String>> = sc.groups.iter().map(|g| vec![g.name.clone(), String::new(), pct(g.weight), pct(g.plan), pct(g.actual), pct(g.actual - g.plan)]).collect();
+    let uids: Vec<Option<u32>> = sc.groups.iter().map(|g| Some(g.task_uid)).collect();
     let headers = ["Name", "", "Weight", "Planned", "Actual", "Variance"];
     copy_button(ui, "sc_copy_g", &headers, &rows);
-    table(ui, "sc_g", &headers, &rows);
+    task_table(ui, "sc_g", &headers, &rows, &uids)
 }
 
 // ================================================================ Payment Schedule
 
-fn payment_schedule(app: &App, ui: &mut Ui) {
+fn payment_schedule(app: &App, ui: &mut Ui) -> Option<u32> {
     let status = app.status_instant().date();
     let s = crate::payments::schedule(&app.doc, status);
     if s.rows.is_empty() {
         note(ui, "There are no installments yet: Project > Payment Schedule.");
-        return;
+        return None;
     }
     kpis(ui, &[(money(s.contract), "Contract value"), (money(s.due_net), "Ready to bill (net)"), (money(s.paid_net), "Received (net)"), (money(s.net_total - s.paid_net), "Still to receive (net)")]);
     baht_words(ui, "Contract value", s.contract);
@@ -818,8 +1079,10 @@ fn payment_schedule(app: &App, ui: &mut Ui) {
     }
     heading(ui, "Installments");
     let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut uids: Vec<Option<u32>> = Vec::new();
     if s.advance_amount > 0.0 {
         rows.push(vec![tr("Advance payment").to_string(), tr("Contract signed").to_string(), app.fmt_date(app.doc.start), pct(plan.advance_pct), money(s.advance_amount), String::new(), String::new(), money(s.advance_amount), String::new()]);
+        uids.push(None);
     }
     for r in &s.rows {
         let due = match (r.due, r.baseline_due) {
@@ -828,11 +1091,13 @@ fn payment_schedule(app: &App, ui: &mut Ui) {
             _ => String::new(),
         };
         rows.push(vec![r.name.clone(), r.condition.clone(), due, pct(r.pct), money(r.amount), money(-r.advance), money(-r.retention), money(r.net), tr(r.status.label()).to_string()]);
+        uids.push(r.task.and_then(|idx| app.doc.tasks.get(idx).map(|t| t.uid)));
     }
     rows.push(vec![tr("Total").to_string(), String::new(), String::new(), pct(s.pct_sum), money(s.rows.iter().map(|r| r.amount).sum()), money(-s.rows.iter().map(|r| r.advance).sum::<f64>()), money(-s.retention_total), money(s.net_total + s.advance_amount), String::new()]);
+    uids.push(None);
     let headers = ["Installment", "Due when this task is done", "Due", "Share of contract", "Amount", "Advance recovered", "Retention", "Net", "Status"];
     copy_button(ui, "pay_copy", &headers, &rows);
-    table(ui, "pay_t", &headers, &rows);
+    let jump = task_table(ui, "pay_t", &headers, &rows, &uids);
     if s.retention_total > 0.0 {
         note(ui, &crate::i18n::trf("Retention withheld in all: {} (returned after the warranty period).", &[&money(s.retention_total)]));
     }
@@ -854,8 +1119,9 @@ fn payment_schedule(app: &App, ui: &mut Ui) {
         inc.push(a);
         out.push(c);
     }
-    line_chart(ui, 280.0, &labels, &[("Cumulative income", theme::GREEN, inc), ("Cumulative Cost", ORANGE, out)], money_axis);
+    line_chart_with_tip(ui, 280.0, &labels, &[("Cumulative income", theme::GREEN, inc), ("Cumulative Cost", ORANGE, out)], &money_axis, &money);
     note(ui, "Income counts each installment in the month its task is due to finish.");
+    jump
 }
 
 /// "Copy table": tab-separated text that pastes into Excel as cells.
@@ -869,5 +1135,69 @@ fn copy_button(ui: &mut Ui, id: &str, headers: &[&str], rows: &[Vec<String>]) {
             out.push_str(&keep.iter().map(|&k| r.get(k).cloned().unwrap_or_default()).collect::<Vec<_>>().join("\t"));
         }
         ui.ctx().copy_text(out);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Baseline, Project, Task};
+
+    #[test]
+    fn earned_value_curves_accumulate_over_time() {
+        let mut p = Project::new();
+        p.tasks.clear();
+        let jan = NaiveDate::from_ymd_opt(2026, 1, 5).unwrap();
+        let feb = NaiveDate::from_ymd_opt(2026, 2, 2).unwrap();
+        let mar = NaiveDate::from_ymd_opt(2026, 3, 2).unwrap();
+        p.start = jan;
+
+        let mut add = |name: &str, start: NaiveDate, finish: NaiveDate, cost: f64, act_cost: f64, pc: u8| {
+            let mut t = Task::new(p.next_uid, name, start);
+            p.next_uid += 1;
+            t.start = start;
+            t.finish = finish;
+            t.cost = cost;
+            t.actual_cost = act_cost;
+            t.percent_complete = pc;
+            if pc > 0 {
+                t.actual_start = Some(p.calendar.day_start(start));
+            }
+            if pc == 100 {
+                t.actual_finish = Some(p.calendar.day_end(finish));
+            }
+            t.set_baseline(Baseline {
+                number: 0,
+                start: Some(p.calendar.day_start(start)),
+                finish: Some(p.calendar.day_end(finish)),
+                dur_min: Some(4800),
+                work_min: Some(0),
+                cost: Some(cost),
+            });
+            p.tasks.push(t);
+        };
+
+        // Jan task: 100% done; Feb task: 50% done; Mar task: 0% done
+        add("Phase 1", jan, NaiveDate::from_ymd_opt(2026, 1, 23).unwrap(), 100_000.0, 110_000.0, 100);
+        add("Phase 2", feb, NaiveDate::from_ymd_opt(2026, 2, 27).unwrap(), 200_000.0, 90_000.0, 50);
+        add("Phase 3", mar, NaiveDate::from_ymd_opt(2026, 3, 27).unwrap(), 300_000.0, 0.0, 0);
+
+        let status = NaiveDate::from_ymd_opt(2026, 2, 27).unwrap();
+        let ev = compute_earned_value(&p, status);
+
+        assert_eq!(ev.months.len(), 3);
+        assert_eq!(ev.pvs.len(), 3);
+        assert_eq!(ev.evs.len(), 2);
+        assert_eq!(ev.acs.len(), 2);
+        // Jan EV & AC must only include Phase 1 (not flat total EV/AC!)
+        assert!((ev.evs[0] - 100_000.0).abs() < 1e-6, "Jan EV should be 100k, got {}", ev.evs[0]);
+        assert!((ev.acs[0] - 110_000.0).abs() < 1e-6, "Jan AC should be 110k, got {}", ev.acs[0]);
+        // Feb EV & AC accumulate Phase 1 + 50% of Phase 2
+        assert!((ev.evs[1] - 200_000.0).abs() < 1e-6, "Feb EV should be 200k, got {}", ev.evs[1]);
+        assert!((ev.acs[1] - 200_000.0).abs() < 1e-6, "Feb AC should be 200k, got {}", ev.acs[1]);
+        // Strictly rising over time
+        assert!(ev.evs[0] < ev.evs[1]);
+        assert!(ev.acs[0] < ev.acs[1]);
+        assert!((ev.pvs[2] - 600_000.0).abs() < 1e-6);
     }
 }

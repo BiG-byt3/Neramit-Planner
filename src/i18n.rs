@@ -1494,6 +1494,21 @@ const TH: &[(&str, &str)] = &[
     ("Path", "ตำแหน่งไฟล์"),
     ("The name is already used by another field:", "ชื่อนี้ใช้กับฟิลด์อื่นแล้ว:"),
     ("This is a task of another project. Open its project to change it (Project > Links Between Projects).", "งานนี้เป็นงานของโครงการอื่น ให้เปิดโครงการนั้นเพื่อแก้ไข (โครงการ > การเชื่อมโยงระหว่างโครงการ)"),
+    // reports: click a row to go to its task
+    ("Click to go to task", "คลิกเพื่อไปที่งานนี้"),
+    // auto-save / crash recovery
+    ("Auto-save recovery every (minutes, 0 = off):", "บันทึกสำรองอัตโนมัติทุก (นาที, 0 = ปิด):"),
+    ("Recover Unsaved Projects", "กู้คืนโครงการที่ยังไม่ได้บันทึก"),
+    ("Neramit Planner closed unexpectedly. You can recover unsaved work below:", "Neramit Planner ปิดตัวลงโดยไม่คาดคิด คุณสามารถกู้คืนงานที่ยังไม่ได้บันทึกได้ด้านล่าง:"),
+    ("Auto-saved {} - {} tasks", "บันทึกสำรองเมื่อ {} - {} งาน"),
+    ("Recover", "กู้คืน"),
+    ("Discard", "ทิ้ง"),
+    ("Recovered {}", "กู้คืน {} แล้ว"),
+    // the open file changed on disk
+    ("This file was modified outside Neramit Planner.", "ไฟล์นี้ถูกแก้ไขจากโปรแกรมอื่นนอก Neramit Planner"),
+    ("You have unsaved changes.", "คุณมีการเปลี่ยนแปลงที่ยังไม่ได้บันทึก"),
+    ("Reload", "โหลดใหม่"),
+    ("Reload (discard changes)", "โหลดใหม่ (ทิ้งการเปลี่ยนแปลง)"),
 ];
 
 #[cfg(test)]

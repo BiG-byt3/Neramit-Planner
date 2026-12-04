@@ -1482,6 +1482,12 @@ pub fn show_options(app: &mut App, ctx: &egui::Context, mut st: OptionsState) ->
                             ui.add(egui::DragValue::new(&mut u).range(1..=99));
                             st.settings.undo_levels = u as u8;
                         });
+                        ui.horizontal(|ui| {
+                            ui.label(tr("Auto-save recovery every (minutes, 0 = off):"));
+                            let mut m = st.settings.autosave_minutes as i32;
+                            ui.add(egui::DragValue::new(&mut m).range(0..=60));
+                            st.settings.autosave_minutes = m as u8;
+                        });
                         section(ui, "Display");
                         ui.horizontal(|ui| {
                             ui.label(tr("Show this number of Recent Projects:"));

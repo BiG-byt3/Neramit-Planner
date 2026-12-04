@@ -879,6 +879,18 @@ pub struct App {
     pub home_favorites: bool,
     pub home_search: String,
     pub grid_has_focus: bool,
+    /// modified time of the open file when it was opened / saved last
+    pub disk_mtime: Option<std::time::SystemTime>,
+    /// the open file was changed by another program (its new modified time)
+    pub external_change: Option<std::time::SystemTime>,
+    /// a change the user chose to ignore
+    pub external_change_dismissed: Option<std::time::SystemTime>,
+    pub last_watch_check: std::time::Instant,
+    pub last_autosave: std::time::Instant,
+    /// (checkpoint frame, undo steps, redo steps) when the recovery copy was written
+    pub autosave_sig: Option<(Option<u64>, usize, usize)>,
+    /// a recovery copy is being written in the background
+    pub autosave_busy: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl App {
@@ -889,6 +901,15 @@ impl App {
         let mut app = Self::with_ctx(&cc.egui_ctx, open);
         if app.path.is_none() && !app.dirty {
             app.doc.localize_new();
+        }
+        // copies auto-saved by a session that closed unexpectedly: offer them back
+        if !NO_PERSIST.load(std::sync::atomic::Ordering::Relaxed) && app.dialog.is_none() {
+            if let Some(dir) = crate::recovery::recovery_dir() {
+                let found = crate::recovery::list_orphaned(&dir, std::process::id());
+                if !found.is_empty() {
+                    app.dialog = Some(Dialog::Recovery(found));
+                }
+            }
         }
         app
     }
@@ -1004,6 +1025,13 @@ impl App {
             home_favorites: false,
             home_search: String::new(),
             grid_has_focus: true,
+            disk_mtime: None,
+            external_change: None,
+            external_change_dismissed: None,
+            last_watch_check: std::time::Instant::now(),
+            last_autosave: std::time::Instant::now(),
+            autosave_sig: None,
+            autosave_busy: Default::default(),
         };
         match open {
             Some(p) => app.open_path(p),
@@ -4074,6 +4102,138 @@ impl App {
         }
     }
 
+    /// Reports: a clicked row goes to its task in the Gantt Chart (outline expanded, filter
+    /// cleared when it hides the task, row selected and scrolled into view).
+    pub fn jump_to_task_uid(&mut self, uid: u32) {
+        let Some(idx) = self.doc.index_of_uid(uid) else { return };
+        self.commit_edit();
+        let mut p = self.doc.parent_of(idx);
+        while let Some(k) = p {
+            self.doc.tasks[k].collapsed = false;
+            p = self.doc.parent_of(k);
+        }
+        self.backstage = None;
+        self.view = View::Gantt;
+        let mut rows = self.visible_rows();
+        if !rows.contains(&idx) {
+            self.filter = FilterSpec::default();
+            rows = self.visible_rows();
+        }
+        let Some(row) = rows.iter().position(|&i| i == idx) else { return };
+        self.sel_row = row;
+        self.sel_anchor = row;
+        self.sel_col_anchor = None;
+        self.sel_whole_rows = false;
+        self.scroll_to_row = Some(row);
+        self.scroll_to_task();
+    }
+
+    // ------------------------------------------------------------ auto-save / file watcher
+
+    /// Every frame (cheap): notices when the open file changes on disk, and writes the
+    /// auto-save recovery copy in the background while there are unsaved changes.
+    pub fn maintenance_tick(&mut self) {
+        use std::sync::atomic::Ordering;
+        use std::time::{Duration, Instant};
+        if self.last_watch_check.elapsed() >= Duration::from_secs(2) {
+            self.last_watch_check = Instant::now();
+            if let (Some(p), Some(known)) = (self.path.as_ref(), self.disk_mtime) {
+                if let Some(mt) = crate::recovery::file_mtime(p) {
+                    if mt != known && Some(mt) != self.external_change_dismissed {
+                        self.external_change = Some(mt);
+                    }
+                }
+            }
+        }
+        if NO_PERSIST.load(Ordering::Relaxed) || !self.dirty || self.settings.autosave_minutes == 0 {
+            return;
+        }
+        if self.last_autosave.elapsed() < Duration::from_secs(self.settings.autosave_minutes as u64 * 60) {
+            return;
+        }
+        let sig = (self.cp_frame, self.undo.len(), self.redo.len());
+        if self.autosave_sig == Some(sig) {
+            // nothing changed since the last copy
+            self.last_autosave = Instant::now();
+            return;
+        }
+        let Some(dest) = crate::recovery::session_file() else { return };
+        if self.autosave_busy.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        self.commit_edit();
+        let entry = crate::recovery::RecoveryEntry::new(self.doc.clone(), self.path.as_deref(), self.doc_name());
+        let busy = self.autosave_busy.clone();
+        std::thread::spawn(move || {
+            let _ = crate::recovery::write_atomic(&dest, &entry);
+            busy.store(false, Ordering::Release);
+        });
+        self.last_autosave = Instant::now();
+        self.autosave_sig = Some(sig);
+    }
+
+    /// The project was saved, closed or replaced: its auto-saved copy goes.
+    pub fn clear_recovery(&mut self) {
+        self.autosave_sig = None;
+        self.last_autosave = std::time::Instant::now();
+        if NO_PERSIST.load(std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
+        if let Some(f) = crate::recovery::session_file() {
+            if f.exists() {
+                // wait for a copy being written right now, so it does not come back
+                for _ in 0..50 {
+                    if !self.autosave_busy.load(std::sync::atomic::Ordering::Acquire) {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                crate::recovery::remove_file(&f);
+            }
+        }
+    }
+
+    /// Remember the open file's modified time (after Open / Save), clearing any change notice.
+    fn note_disk_state(&mut self) {
+        self.disk_mtime = self.path.as_deref().and_then(crate::recovery::file_mtime);
+        self.external_change = None;
+        self.external_change_dismissed = None;
+    }
+
+    /// Recovery dialog > Recover: the auto-saved copy becomes the open (unsaved) project.
+    pub fn recover_from(&mut self, file: &std::path::Path) {
+        match crate::recovery::load_entry(file) {
+            Ok(entry) => {
+                self.clear_recovery();
+                self.doc = entry.project;
+                self.recalc();
+                // the copy goes back to its file, except a .mpp (never overwritten) or a file gone
+                let orig = entry.original_path.map(PathBuf::from).filter(|p| !is_mpp(p) && p.exists());
+                self.path = orig;
+                self.mpp_source = None;
+                self.undo.clear();
+                self.redo.clear();
+                self.reset_view();
+                self.note_disk_state();
+                self.dirty = true;
+                crate::recovery::remove_file(file);
+                self.status = crate::i18n::trf("Recovered {}", &[&entry.title]);
+            }
+            Err(e) => {
+                crate::recovery::remove_file(file);
+                self.show_error(e);
+            }
+        }
+    }
+
+    /// External change bar > Reload: open the file again as it is on disk now.
+    pub fn reload_from_disk(&mut self) {
+        self.external_change = None;
+        if let Some(p) = self.path.clone() {
+            self.open_path(p);
+        }
+    }
+
     // ------------------------------------------------------------ files
 
     fn request(&mut self, action: PendingAction) {
@@ -4135,6 +4295,8 @@ impl App {
         self.scroll_x = (((self.doc.start - self.gantt_origin()).num_days() as f32) - 2.0).max(0.0) * self.px_per_day;
         self.other_scale = None;
         self.status = "Ready".into();
+        self.clear_recovery();
+        self.note_disk_state();
     }
 
     fn reset_view(&mut self) {
@@ -4162,6 +4324,8 @@ impl App {
                 // Save writes back in the same format the file was opened from (.neramit or .xml)
                 self.path = Some(p.clone());
                 self.dirty = false;
+                self.clear_recovery();
+                self.note_disk_state();
                 self.undo.clear();
                 self.redo.clear();
                 self.reset_view();
@@ -4260,6 +4424,7 @@ impl App {
             return match crate::mppt::save_new_mpp(&self.doc).and_then(|b| std::fs::write(&p, b).map_err(|e| format!("Cannot write the file: {e}"))) {
                 Ok(()) => {
                     self.dirty = false;
+                    self.clear_recovery();
                     self.add_recent(&p);
                     self.status = crate::i18n::trf("Saved {}", &[&p.display().to_string()]);
                     self.backstage = None;
@@ -4282,6 +4447,7 @@ impl App {
         match crate::mppt::save_mpp_at(&src, &self.doc, Some(&p)).and_then(|b| std::fs::write(&p, b).map_err(|e| format!("Cannot write the file: {e}"))) {
             Ok(()) => {
                 self.dirty = false;
+                self.clear_recovery();
                 self.add_recent(&p);
                 self.status = crate::i18n::trf("Saved {}", &[&p.display().to_string()]);
                 self.backstage = None;
@@ -4403,6 +4569,8 @@ impl App {
             Ok(()) => {
                 self.path = Some(p.clone());
                 self.dirty = false;
+                self.clear_recovery();
+                self.note_disk_state();
                 self.add_recent(&p);
                 self.status = crate::i18n::trf("Saved {}", &[&p.display().to_string()]);
                 self.backstage = None;
@@ -4586,10 +4754,16 @@ pub struct UserSettings {
     pub default_view: u8,
     #[serde(default = "crate::model::default_true")]
     pub auto_calculate: bool,
+    /// Options > Advanced: minutes between auto-saved recovery copies (0 = off)
+    #[serde(default = "default_autosave")]
+    pub autosave_minutes: u8,
 }
 
 fn default_date_format() -> u8 {
     crate::locale::DEFAULT_FORMAT
+}
+fn default_autosave() -> u8 {
+    3
 }
 fn default_undo() -> u8 {
     20
@@ -4615,6 +4789,7 @@ impl Default for UserSettings {
             recent_count: 25,
             default_view: 0,
             auto_calculate: true,
+            autosave_minutes: 3,
         }
     }
 }

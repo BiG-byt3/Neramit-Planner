@@ -30,6 +30,7 @@ impl Basis {
 
 #[derive(Clone, Debug)]
 pub struct GroupRow {
+    pub task_uid: u32,
     pub name: String,
     /// share of the project, %
     pub weight: f64,
@@ -215,7 +216,7 @@ pub fn compute(p: &Project, status: NaiveDate, basis: u8, period: u8) -> SCurve 
     let pct = |a: f64, b: f64| if b > 0.0 { a / b * 100.0 } else { 0.0 };
     let groups = groups
         .into_iter()
-        .map(|(g, gw, pl, ac)| GroupRow { name: p.tasks[g].name.clone(), weight: pct(gw, total), plan: pct(pl, gw), actual: pct(ac, gw) })
+        .map(|(g, gw, pl, ac)| GroupRow { task_uid: p.tasks[g].uid, name: p.tasks[g].name.clone(), weight: pct(gw, total), plan: pct(pl, gw), actual: pct(ac, gw) })
         .collect();
     SCurve { ends, weekly, plan, current, actual, basis, plan_at_status, actual_at_status, groups }
 }

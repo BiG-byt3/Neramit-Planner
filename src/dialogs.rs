@@ -207,6 +207,8 @@ pub fn open_update_project(app: &mut App) {
 #[derive(Clone, Debug)]
 pub enum Dialog {
     ConfirmSave,
+    /// At start: projects auto-saved by a session that closed unexpectedly
+    Recovery(Vec<crate::recovery::RecoveryMeta>),
     /// Project > Import BOQ
     Boq(crate::boq::BoqState),
     /// Project > Payment Schedule
@@ -1706,6 +1708,69 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 keep = false;
             } else {
                 next = Some(Dialog::Dependency(st));
+            }
+        }
+        Dialog::Recovery(mut list) => {
+            // 1 = recover k, 2 = discard k, 3 = close (keep the copies for next time)
+            let mut action: Option<(u8, usize)> = None;
+            crate::theme::modal(egui::Id::unique("recovery")).show(ctx, |ui| {
+                crate::theme::dialog_spacing(ui);
+                ui.set_width(520.0);
+                ui.label(RichText::new(tr("Recover Unsaved Projects")).strong());
+                ui.add_space(6.0);
+                ui.label(tr("Neramit Planner closed unexpectedly. You can recover unsaved work below:"));
+                ui.add_space(8.0);
+                egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                    for (k, m) in list.iter().enumerate() {
+                        egui::Frame::group(ui.style()).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                ui.vertical(|ui| {
+                                    ui.label(RichText::new(&m.title).strong());
+                                    if let Some(p) = &m.original_path {
+                                        ui.label(RichText::new(p).small().weak());
+                                    }
+                                    ui.label(RichText::new(trf("Auto-saved {} - {} tasks", &[&m.saved_at, &m.tasks.to_string()])).small());
+                                });
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ui.add(egui::Button::new(tr("Discard")).min_size(Vec2::new(80.0, 26.0))).clicked() {
+                                        action = Some((2, k));
+                                    }
+                                    if ui.add(egui::Button::new(RichText::new(tr("Recover")).strong()).min_size(Vec2::new(80.0, 26.0))).clicked() {
+                                        action = Some((1, k));
+                                    }
+                                });
+                            });
+                        });
+                    }
+                });
+                ui.add_space(10.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add(egui::Button::new(tr("Close")).min_size(Vec2::new(80.0, 26.0))).clicked() {
+                        action = Some((3, 0));
+                    }
+                });
+            });
+            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                action = Some((3, 0));
+            }
+            match action {
+                Some((1, k)) => {
+                    keep = false;
+                    let m = list.remove(k);
+                    app.recover_from(&m.file);
+                }
+                Some((2, k)) => {
+                    let m = list.remove(k);
+                    crate::recovery::remove_file(&m.file);
+                    if list.is_empty() {
+                        keep = false;
+                    } else {
+                        next = Some(Dialog::Recovery(list));
+                    }
+                }
+                Some(_) => keep = false,
+                None => next = Some(Dialog::Recovery(list)),
             }
         }
         Dialog::ConfirmSave => {

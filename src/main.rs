@@ -49,6 +49,7 @@ mod usage;
 mod network;
 mod calendar;
 mod undo;
+mod recovery;
 mod util;
 
 use crate::i18n::{tr, trf};
@@ -336,6 +337,8 @@ pub fn app_frame(this: &mut App, root_ui: &mut egui::Ui) {
             this.dialog = Some(dialogs::Dialog::Update);
         }
         this.handle_dropped_files(ctx);
+        // auto-save recovery copy + notice when the open file is changed by another program
+        this.maintenance_tick();
         global_shortcuts(this, ctx, &mut cmds);
         this.sync_view_scale();
 
@@ -363,6 +366,11 @@ pub fn app_frame(this: &mut App, root_ui: &mut egui::Ui) {
                 egui::Panel::top("timeline").exact_size(84.0).frame(egui::Frame::NONE).show(root, |ui| {
                     let r = ui.max_rect();
                     gantt::timeline(this, ui, r);
+                });
+            }
+            if this.external_change.is_some() {
+                egui::Panel::top("external_change").exact_size(30.0).frame(egui::Frame::NONE).show(root, |ui| {
+                    external_change_bar(this, ui);
                 });
             }
             egui::CentralPanel::default().frame(egui::Frame::NONE).show(root, |ui| {
@@ -401,9 +409,37 @@ pub fn app_frame(this: &mut App, root_ui: &mut egui::Ui) {
     }
 }
 
+/// "This file was modified outside Neramit Planner." with Reload / Ignore.
+fn external_change_bar(this: &mut App, ui: &mut egui::Ui) {
+    let r = ui.max_rect();
+    ui.painter().rect_filled(r, 0.0, egui::Color32::from_rgb(255, 244, 206));
+    ui.painter().hline(r.x_range(), r.bottom() - 0.5, egui::Stroke::new(1.0, egui::Color32::from_rgb(230, 190, 90)));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink2(egui::vec2(10.0, 3.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
+    let ui = &mut child;
+    ui.label(egui::RichText::new("⚠").color(egui::Color32::from_rgb(180, 120, 0)).strong());
+    let mut msg = tr("This file was modified outside Neramit Planner.").to_string();
+    if this.dirty {
+        msg.push(' ');
+        msg.push_str(tr("You have unsaved changes."));
+    }
+    ui.label(egui::RichText::new(msg).color(egui::Color32::from_rgb(90, 60, 0)));
+    ui.add_space(8.0);
+    let reload = if this.dirty { tr("Reload (discard changes)") } else { tr("Reload") };
+    if ui.button(reload).clicked() {
+        this.reload_from_disk();
+    }
+    if ui.button(tr("Ignore")).clicked() {
+        this.external_change_dismissed = this.external_change.take();
+    }
+}
+
 fn finish_exit(app: &mut App, ctx: &egui::Context) {
     match update::on_exit() {
-        Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+        Ok(()) => {
+            // a clean exit: the auto-saved copy is not needed any more
+            app.clear_recovery();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close)
+        }
         Err(e) => {
             app.confirm_close_ok = false;
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
