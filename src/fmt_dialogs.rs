@@ -1538,7 +1538,7 @@ pub fn show_options(app: &mut App, ctx: &egui::Context, mut st: OptionsState) ->
                     }
                     11 => {
                         use crate::aiconnect::{Assistant, State};
-                        ui.label(RichText::new(tr("Let AI assistants such as Claude and Codex open, read and change your projects.")).size(13.0));
+                        ui.label(RichText::new(tr("Let AI assistants such as Antigravity, Claude and Codex open, read and change your projects.")).size(13.0));
                         section(ui, "Assistants on this PC");
                         let states = crate::aiconnect::states();
                         let busy = crate::aiconnect::busy();

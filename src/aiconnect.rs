@@ -5,6 +5,7 @@
 //! - Claude Desktop: %APPDATA%\Claude\claude_desktop_config.json, `mcpServers`
 //! - Codex: %USERPROFILE%\.codex\config.toml, `[mcp_servers.neramit-planner]`
 //! - Claude Code: through its own command, `claude mcp add --scope user`
+//! - Antigravity: %USERPROFILE%\.gemini\config\mcp_config.json (and legacy .gemini\antigravity\mcp_config.json), `mcpServers`
 
 use std::path::{Path, PathBuf};
 
@@ -28,7 +29,44 @@ fn claude_cli() -> Option<PathBuf> {
     std::env::split_paths(&path).flat_map(|d| ["claude.cmd", "claude.exe"].map(|f| d.join(f))).find(|p| p.is_file())
 }
 
-/// Claude Desktop's config with our server added; None when the file is not a JSON object.
+/// Antigravity CLI / app executable detection.
+fn antigravity_installed() -> bool {
+    let on_path = std::env::var_os("PATH").is_some_and(|path| {
+        std::env::split_paths(&path)
+            .flat_map(|d| ["agy.exe", "agy.cmd", "antigravity.exe", "antigravity.cmd"].map(|f| d.join(f)))
+            .any(|p| p.is_file())
+    });
+    if on_path {
+        return true;
+    }
+    std::env::var_os("LOCALAPPDATA").map(PathBuf::from).is_some_and(|d| {
+        d.join("Antigravity").is_dir() || d.join("Programs").join("Antigravity").is_dir()
+    })
+}
+
+/// Antigravity MCP config file path(s): Antigravity 2.0 (`~/.gemini/config/mcp_config.json`)
+/// and legacy Antigravity 1.x (`~/.gemini/antigravity/mcp_config.json`).
+fn antigravity_configs() -> Vec<PathBuf> {
+    let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from) else {
+        return Vec::new();
+    };
+    let gemini = home.join(".gemini");
+    let v2_dir = gemini.join("config");
+    let v1_dir = gemini.join("antigravity");
+    let mut paths = Vec::new();
+    if v2_dir.is_dir() {
+        paths.push(v2_dir.join("mcp_config.json"));
+    }
+    if v1_dir.is_dir() {
+        paths.push(v1_dir.join("mcp_config.json"));
+    }
+    if paths.is_empty() && (gemini.is_dir() || antigravity_installed()) {
+        paths.push(v2_dir.join("mcp_config.json"));
+    }
+    paths
+}
+
+/// Claude Desktop / Antigravity's config with our server added; None when the file is not a JSON object.
 pub fn json_with_server(text: &str, exe: &Path) -> Option<String> {
     let mut v: serde_json::Value = if text.trim().is_empty() { serde_json::json!({}) } else { serde_json::from_str(text).ok()? };
     let servers = v.as_object_mut()?.entry("mcpServers").or_insert_with(|| serde_json::json!({}));
@@ -36,7 +74,7 @@ pub fn json_with_server(text: &str, exe: &Path) -> Option<String> {
     serde_json::to_string_pretty(&v).ok()
 }
 
-/// Claude Desktop's config without our server; None when there is nothing to change.
+/// Claude Desktop / Antigravity's config without our server; None when there is nothing to change.
 pub fn json_without_server(text: &str) -> Option<String> {
     let mut v: serde_json::Value = serde_json::from_str(text).ok()?;
     v.get_mut("mcpServers")?.as_object_mut()?.remove(SERVER)?;
@@ -85,6 +123,9 @@ pub fn toml_with_server(text: &str, exe: &Path) -> String {
 }
 
 fn write_atomic(path: &Path, text: &str) -> bool {
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
     let tmp = path.with_extension("neramit-tmp");
     std::fs::write(&tmp, text).is_ok() && std::fs::rename(&tmp, path).is_ok()
 }
@@ -107,16 +148,18 @@ fn claude_cli_run(args: &[&str]) -> bool {
 /// An AI assistant Neramit Planner can be connected to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Assistant {
+    Antigravity,
     ClaudeCode,
     ClaudeDesktop,
     Codex,
 }
 
 impl Assistant {
-    pub const ALL: [Assistant; 3] = [Assistant::ClaudeCode, Assistant::ClaudeDesktop, Assistant::Codex];
+    pub const ALL: [Assistant; 4] = [Assistant::Antigravity, Assistant::ClaudeCode, Assistant::ClaudeDesktop, Assistant::Codex];
 
     pub fn name(self) -> &'static str {
         match self {
+            Assistant::Antigravity => "Antigravity",
             Assistant::ClaudeCode => "Claude Code",
             Assistant::ClaudeDesktop => "Claude Desktop",
             Assistant::Codex => "Codex",
@@ -149,6 +192,13 @@ fn json_has_server(path: &Path) -> bool {
 
 pub fn state(a: Assistant) -> State {
     let on = match a {
+        Assistant::Antigravity => {
+            let cfgs = antigravity_configs();
+            if cfgs.is_empty() {
+                return State::Missing;
+            }
+            cfgs.iter().any(|p| json_has_server(p))
+        }
         Assistant::ClaudeCode => {
             if claude_cli().is_none() {
                 return State::Missing;
@@ -170,6 +220,20 @@ pub fn state(a: Assistant) -> State {
 /// Adds Neramit Planner to one assistant.
 pub fn connect_one(a: Assistant, exe: &Path) -> bool {
     match a {
+        Assistant::Antigravity => {
+            let cfgs = antigravity_configs();
+            if cfgs.is_empty() {
+                return false;
+            }
+            let mut any_ok = false;
+            for cfg in cfgs {
+                let text = std::fs::read_to_string(&cfg).unwrap_or_default();
+                if json_with_server(&text, exe).is_some_and(|t| write_atomic(&cfg, &t)) {
+                    any_ok = true;
+                }
+            }
+            any_ok
+        }
         Assistant::ClaudeDesktop => claude_desktop_config().is_some_and(|cfg| {
             let text = std::fs::read_to_string(&cfg).unwrap_or_default();
             json_with_server(&text, exe).is_some_and(|t| write_atomic(&cfg, &t))
@@ -192,6 +256,17 @@ pub fn connect_one(a: Assistant, exe: &Path) -> bool {
 /// Takes Neramit Planner out of one assistant (true when it is no longer there).
 pub fn disconnect_one(a: Assistant) -> bool {
     match a {
+        Assistant::Antigravity => {
+            let mut ok = true;
+            for cfg in antigravity_configs() {
+                if let Ok(text) = std::fs::read_to_string(&cfg) {
+                    if let Some(t) = json_without_server(&text) {
+                        ok &= write_atomic(&cfg, &t);
+                    }
+                }
+            }
+            ok
+        }
         Assistant::ClaudeDesktop => match claude_desktop_config().and_then(|cfg| std::fs::read_to_string(&cfg).ok().map(|t| (cfg, t))) {
             Some((cfg, text)) => match json_without_server(&text) {
                 Some(t) => write_atomic(&cfg, &t),
@@ -224,12 +299,12 @@ pub fn disconnect() {
 // ---- the Options page: states are read once and again after a change; changes run on a thread
 // (Claude Code's own command takes a few seconds)
 
-static STATES: std::sync::Mutex<Option<[State; 3]>> = std::sync::Mutex::new(None);
+static STATES: std::sync::Mutex<Option<[State; 4]>> = std::sync::Mutex::new(None);
 static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The last change: (assistant, connect asked, succeeded)
 static LAST: std::sync::Mutex<Option<(Assistant, bool, bool)>> = std::sync::Mutex::new(None);
 
-pub fn states() -> [State; 3] {
+pub fn states() -> [State; 4] {
     let mut s = STATES.lock().unwrap_or_else(|e| e.into_inner());
     *s.get_or_insert_with(|| Assistant::ALL.map(state))
 }
@@ -310,5 +385,19 @@ mod tests {
         let back = toml_without_server(&mixed);
         assert!(back.contains("[profiles.fast]") && back.contains("[mcp_servers.other]") && !back.contains("neramit-planner"));
         assert_eq!(toml_with_server("", exe).lines().next(), Some(TOML_NOTE));
+    }
+
+    #[test]
+    fn antigravity_config_entry_is_added_and_removed_alone() {
+        let exe = Path::new(r"C:\Users\a\AppData\Local\Programs\Neramit Planner\NeramitPlanner.exe");
+        let before = r#"{"mcpServers":{"github":{"command":"npx","args":["-y","@modelcontextprotocol/server-github"]}}}"#;
+        let with = json_with_server(before, exe).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&with).unwrap();
+        assert_eq!(v["mcpServers"]["neramit-planner"]["command"], exe.to_string_lossy().as_ref());
+        assert_eq!(v["mcpServers"]["neramit-planner"]["args"][0], "--mcp");
+        assert!(v["mcpServers"]["neramit-planner"].get("type").is_none());
+        assert_eq!(v["mcpServers"]["github"]["command"], "npx");
+        let without: serde_json::Value = serde_json::from_str(&json_without_server(&with).unwrap()).unwrap();
+        assert_eq!(without, serde_json::from_str::<serde_json::Value>(before).unwrap());
     }
 }

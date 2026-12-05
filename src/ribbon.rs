@@ -2347,17 +2347,22 @@ fn template_card(ui: &mut Ui, pos: egui::Pos2, which: u8, label: &str, selected:
     let card = Rect::from_min_size(pos, Vec2::new(176.0, 150.0));
     let resp = ui.interact(card, ui.scope_id().with(("tpl", which)), Sense::click());
     let p = ui.painter();
+    let dark = theme::is_dark();
     if selected || resp.hovered() {
-        p.rect_filled(card, 4.0, Color32::from_rgb(0xEB, 0xEB, 0xEB));
+        p.rect_filled(card, 4.0, if dark { Color32::from_rgb(0x2D, 0x33, 0x3B) } else { Color32::from_rgb(0xEB, 0xEB, 0xEB) });
     }
     if selected {
-        p.rect_stroke(card, 4.0, Stroke::new(2.0_f32, Color32::BLACK), egui::StrokeKind::Inside);
+        p.rect_stroke(card, 4.0, Stroke::new(2.0_f32, if dark { theme::ACCENT } else { Color32::BLACK }), egui::StrokeKind::Inside);
     }
     let th = Rect::from_min_size(egui::pos2(card.center().x - 56.0, card.top() + 14.0), Vec2::new(112.0, 86.0));
-    p.rect_filled(th, 0.0, Color32::WHITE);
-    p.rect_stroke(th, 0.0, Stroke::new(1.0_f32, Color32::from_rgb(0xD0, 0xD0, 0xD0)), egui::StrokeKind::Inside);
+    p.rect_filled(th, 2.0, if dark { Color32::from_rgb(0x21, 0x26, 0x2D) } else { Color32::WHITE });
+    p.rect_stroke(th, 2.0, Stroke::new(1.0_f32, if dark { Color32::from_rgb(0x3D, 0x44, 0x4D) } else { Color32::from_rgb(0xD0, 0xD0, 0xD0) }), egui::StrokeKind::Inside);
     let blue = Color32::from_rgb(0x2B, 0x6C, 0xB5);
     let lblue = Color32::from_rgb(0x8F, 0xB4, 0xDE);
+    let green = theme::GREEN;
+    let amber = Color32::from_rgb(0xD9, 0x77, 0x06);
+    let teal = Color32::from_rgb(0x0D, 0x94, 0x88);
+    let slate = Color32::from_rgb(0x64, 0x74, 0x8B);
     match which {
         1 => {
             // waterfall: stepping bars with link arrows and a milestone
@@ -2377,12 +2382,65 @@ fn template_card(ui: &mut Ui, pos: egui::Pos2, which: u8, label: &str, selected:
         }
         3 => {
             // a .mpp file opened read-only
-            p.rect_filled(Rect::from_min_size(th.min + Vec2::new(30.0, 10.0), Vec2::new(52.0, 66.0)), 2.0, theme::GREEN);
+            p.rect_filled(Rect::from_min_size(th.min + Vec2::new(30.0, 10.0), Vec2::new(52.0, 66.0)), 2.0, green);
             p.text(th.center() + Vec2::new(0.0, -2.0), Align2::CENTER_CENTER, tr(".mpp"), theme::bold(14.0), Color32::WHITE);
+        }
+        10 => {
+            // 2-Story House: pitched roof + 2 floors + mini Gantt bars
+            let cx = th.left() + 30.0;
+            p.add(egui::Shape::convex_polygon(
+                vec![egui::pos2(cx, th.top() + 12.0), egui::pos2(cx + 22.0, th.top() + 28.0), egui::pos2(cx - 22.0, th.top() + 28.0)],
+                green,
+                Stroke::NONE,
+            ));
+            p.rect_filled(Rect::from_min_size(egui::pos2(cx - 17.0, th.top() + 28.0), Vec2::new(34.0, 38.0)), 1.0, Color32::from_rgb(0xC8, 0xE6, 0xC9));
+            for (wx, wy) in [(cx - 11.0, 34.0), (cx + 3.0, 34.0), (cx - 11.0, 48.0), (cx + 3.0, 48.0)] {
+                p.rect_filled(Rect::from_min_size(egui::pos2(wx, th.top() + wy), Vec2::new(8.0, 8.0)), 1.0, green);
+            }
+            for (k, (x, w)) in [(58.0, 26.0), (66.0, 28.0), (74.0, 28.0)].iter().enumerate() {
+                p.rect_filled(Rect::from_min_size(egui::pos2(th.left() + x, th.top() + 18.0 + k as f32 * 18.0), Vec2::new(*w, 9.0)), 2.0, green);
+            }
+        }
+        11 => {
+            // Office Building (4F): 4-story tower + mini Gantt bars
+            p.rect_filled(Rect::from_min_size(egui::pos2(th.left() + 14.0, th.top() + 12.0), Vec2::new(32.0, 62.0)), 2.0, blue);
+            for row in 0..4 {
+                for col in 0..2 {
+                    p.rect_filled(
+                        Rect::from_min_size(egui::pos2(th.left() + 20.0 + col as f32 * 12.0, th.top() + 18.0 + row as f32 * 13.0), Vec2::new(8.0, 7.0)),
+                        1.0,
+                        Color32::from_rgb(0xDB, 0xEA, 0xFE),
+                    );
+                }
+            }
+            for (k, (x, w)) in [(54.0, 28.0), (62.0, 32.0), (72.0, 30.0)].iter().enumerate() {
+                p.rect_filled(Rect::from_min_size(egui::pos2(th.left() + x, th.top() + 18.0 + k as f32 * 18.0), Vec2::new(*w, 9.0)), 2.0, lblue);
+            }
+        }
+        12 => {
+            // Interior Fit-Out: floorplan grid + warm amber bars
+            let plan = Rect::from_min_size(egui::pos2(th.left() + 12.0, th.top() + 14.0), Vec2::new(38.0, 56.0));
+            p.rect_stroke(plan, 1.0, Stroke::new(2.0, amber), egui::StrokeKind::Inside);
+            p.line_segment([egui::pos2(plan.left(), plan.center().y), egui::pos2(plan.right() - 10.0, plan.center().y)], Stroke::new(1.5, amber));
+            p.line_segment([egui::pos2(plan.center().x, plan.top()), egui::pos2(plan.center().x, plan.center().y)], Stroke::new(1.5, amber));
+            for (k, (x, w)) in [(58.0, 24.0), (66.0, 28.0), (74.0, 28.0)].iter().enumerate() {
+                p.rect_filled(Rect::from_min_size(egui::pos2(th.left() + x, th.top() + 18.0 + k as f32 * 18.0), Vec2::new(*w, 9.0)), 2.0, amber);
+            }
+        }
+        13 => {
+            // Road & Infrastructure: road with dashed centerline + teal bars
+            let road = Rect::from_min_size(egui::pos2(th.left() + 14.0, th.top() + 12.0), Vec2::new(32.0, 62.0));
+            p.rect_filled(road, 2.0, slate);
+            for k in 0..4 {
+                p.rect_filled(Rect::from_min_size(egui::pos2(road.center().x - 1.5, road.top() + 6.0 + k as f32 * 15.0), Vec2::new(3.0, 9.0)), 0.5, Color32::WHITE);
+            }
+            for (k, (x, w)) in [(54.0, 28.0), (64.0, 28.0), (74.0, 28.0)].iter().enumerate() {
+                p.rect_filled(Rect::from_min_size(egui::pos2(th.left() + x, th.top() + 18.0 + k as f32 * 18.0), Vec2::new(*w, 9.0)), 2.0, teal);
+            }
         }
         _ => {}
     }
-    p.text(egui::pos2(card.center().x, card.bottom() - 26.0), Align2::CENTER_CENTER, tr(label), FontId::proportional(12.0), theme::TEXT);
+    p.text(egui::pos2(card.center().x, card.bottom() - 26.0), Align2::CENTER_CENTER, tr(label), FontId::proportional(12.0), theme::text_color());
     if resp.clicked() {
         cmds.push(match which {
             3 => Cmd::Open,
@@ -2517,8 +2575,36 @@ fn home_page(app: &mut App, ui: &mut Ui, content: Rect, cmds: &mut Vec<Cmd>, tit
     for (k, (which, label)) in cards.iter().enumerate() {
         template_card(ui, egui::pos2(left + k as f32 * 196.0, ny + 22.0), *which, label, k == 0, cmds);
     }
+    // Quick-launch strip for the 4 Thai Construction Templates right on the Start Screen
+    let ty = ny + 184.0;
+    p.text(egui::pos2(left, ty + 13.0), Align2::LEFT_CENTER, tr("Thai Construction Templates"), theme::bold(12.5), theme::text_color());
+    let mut tx = left + 186.0;
+    for spec in crate::templates::TEMPLATES {
+        let label = tr(spec.name);
+        let w = (label.chars().count() as f32 * 7.4 + 28.0).clamp(130.0, 210.0);
+        if tx + w > right {
+            break;
+        }
+        let r = Rect::from_min_size(egui::pos2(tx, ty), Vec2::new(w, 26.0));
+        let resp = ui.interact(r, ui.scope_id().with(("home_tpl", spec.id)), Sense::click());
+        let bg = if resp.hovered() {
+            theme::ACCENT
+        } else if theme::is_dark() {
+            Color32::from_rgb(0x2D, 0x33, 0x3B)
+        } else {
+            Color32::from_rgb(0xE8, 0xF5, 0xE9)
+        };
+        let fg = if resp.hovered() { Color32::WHITE } else { theme::text_color() };
+        p.rect_filled(r, 13.0, bg);
+        p.rect_stroke(r, 13.0, Stroke::new(1.0_f32, theme::ACCENT), egui::StrokeKind::Inside);
+        p.text(r.center(), Align2::CENTER_CENTER, label, FontId::proportional(12.0), fg);
+        if resp.clicked() {
+            cmds.push(Cmd::NewTemplate(spec.id));
+        }
+        tx += w + 8.0;
+    }
     // Recent / Favorites + search
-    let py = ny + 206.0;
+    let py = ny + 224.0;
     if pill(ui, Rect::from_min_size(egui::pos2(left, py), Vec2::new(76.0, 30.0)), "Recent", !app.home_favorites) {
         app.home_favorites = false;
     }
@@ -2684,16 +2770,28 @@ pub fn backstage(app: &mut App, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
         Backstage::Home => {}
         Backstage::New => {
             heading(ui, "New");
-            let origin = ui.cursor().min;
-            let cards = [(0u8, "Blank Project"), (1, "Construction Project"), (2, "New from existing project"), (3, "Open .mpp / XML file")];
-            for (k, (which, label)) in cards.iter().enumerate() {
-                template_card(ui, origin + Vec2::new(k as f32 * 196.0, 0.0), *which, label, k == 0, cmds);
-            }
-            let row2_y = origin.y + 178.0;
-            ui.painter().text(egui::pos2(origin.x, row2_y), Align2::LEFT_TOP, tr("Thai Construction Templates"), theme::bold(14.0), theme::text_color());
-            for (k, spec) in crate::templates::TEMPLATES.iter().enumerate() {
-                template_card(ui, egui::pos2(origin.x + k as f32 * 196.0, row2_y + 24.0), spec.id, spec.name, false, cmds);
-            }
+            let avail_w = ui.available_width().max(196.0);
+            let cols = ((avail_w / 196.0).floor() as usize).clamp(1, 4);
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                let cards = [(0u8, "Blank Project"), (1, "Construction Project"), (2, "New from existing project"), (3, "Open .mpp / XML file")];
+                let rows1 = cards.len().div_ceil(cols);
+                let (rect1, _) = ui.allocate_exact_size(Vec2::new(avail_w, rows1 as f32 * 164.0), Sense::hover());
+                for (k, (which, label)) in cards.iter().enumerate() {
+                    let c = k % cols;
+                    let r = k / cols;
+                    template_card(ui, rect1.min + Vec2::new(c as f32 * 196.0, r as f32 * 164.0), *which, label, k == 0, cmds);
+                }
+                ui.add_space(12.0);
+                ui.label(egui::RichText::new(tr("Thai Construction Templates")).strong().size(15.0).color(theme::text_color()));
+                ui.add_space(8.0);
+                let rows2 = crate::templates::TEMPLATES.len().div_ceil(cols);
+                let (rect2, _) = ui.allocate_exact_size(Vec2::new(avail_w, rows2 as f32 * 164.0), Sense::hover());
+                for (k, spec) in crate::templates::TEMPLATES.iter().enumerate() {
+                    let c = k % cols;
+                    let r = k / cols;
+                    template_card(ui, rect2.min + Vec2::new(c as f32 * 196.0, r as f32 * 164.0), spec.id, spec.name, false, cmds);
+                }
+            });
         }
         Backstage::Open => {
             heading(ui, "Open");

@@ -210,12 +210,20 @@ impl Tasks {
     }
 }
 
-/// Claude Desktop, Codex or Claude Code is on this PC (as NeramitPlanner.exe's aiconnect.rs looks).
+/// Antigravity, Claude Desktop, Codex or Claude Code is on this PC (as NeramitPlanner.exe's aiconnect.rs looks).
 fn assistant_found() -> bool {
     let env = |k: &str| std::env::var_os(k).map(PathBuf::from);
-    let on_path = std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join("claude.cmd").is_file() || d.join("claude.exe").is_file()));
+    let on_path = std::env::var_os("PATH").is_some_and(|p| {
+        std::env::split_paths(&p).any(|d| {
+            ["claude.cmd", "claude.exe", "agy.exe", "agy.cmd", "antigravity.exe", "antigravity.cmd"]
+                .iter()
+                .any(|f| d.join(f).is_file())
+        })
+    });
     env("APPDATA").is_some_and(|d| d.join("Claude").is_dir())
         || env("CODEX_HOME").or_else(|| env("USERPROFILE").map(|h| h.join(".codex"))).is_some_and(|d| d.is_dir())
+        || env("USERPROFILE").is_some_and(|h| h.join(".gemini").is_dir())
+        || env("LOCALAPPDATA").is_some_and(|d| d.join("Antigravity").is_dir() || d.join("Programs").join("Antigravity").is_dir())
         || on_path
 }
 
@@ -482,7 +490,7 @@ unsafe fn show_page(page: u8) {
             (tk.start_menu, t("Create a Start menu shortcut", "สร้างทางลัดในเมนูเริ่ม")),
             (tk.mpp_default, t("Open .mpp and .mpt files with Neramit Planner", "เปิดไฟล์ .mpp และ .mpt ด้วย Neramit Planner")),
             (tk.context_menu, t("Add \"Open with Neramit Planner\" to the right-click menu", "เพิ่ม \"Open with Neramit Planner\" ในเมนูคลิกขวา")),
-            (tk.ai, t("Connect to AI assistants (Claude, Codex)", "เชื่อมต่อกับผู้ช่วย AI (Claude, Codex)")),
+            (tk.ai, t("Connect to AI assistants (Antigravity, Claude, Codex)", "เชื่อมต่อกับผู้ช่วย AI (Antigravity, Claude, Codex)")),
         ] {
             if on {
                 s += &format!("      {label}\n");
@@ -1001,7 +1009,7 @@ unsafe fn run_wizard() {
     let chk_menu = mk("BUTTON", t("Add \"&Open with Neramit Planner\" to the right-click menu", "เพิ่ม \"&Open with Neramit Planner\" ในเมนูคลิกขวา"), tab | BS_AUTOCHECKBOX as u32, 0, 44, 222, 440, 22, 0, f);
     let note = mk("STATIC", t(".neramit files always open with Neramit Planner.", "ไฟล์ .neramit จะเปิดด้วย Neramit Planner เสมอ"), 0, 0, 44, 246, 440, 18, 0, f);
     controls.push((mk("STATIC", t("AI assistants:", "ผู้ช่วย AI:"), 0, 0, 32, 270, 456, 20, 0, fb), TASKS));
-    let chk_ai = mk("BUTTON", t("&Connect to AI assistants on this PC (Claude, Codex)", "เ&ชื่อมต่อกับผู้ช่วย AI ในเครื่องนี้ (Claude, Codex)"), tab | BS_AUTOCHECKBOX as u32, 0, 44, 290, 440, 22, 0, f);
+    let chk_ai = mk("BUTTON", t("&Connect to AI assistants on this PC (Antigravity, Claude, Codex)", "เ&ชื่อมต่อกับผู้ช่วย AI ในเครื่องนี้ (Antigravity, Claude, Codex)"), tab | BS_AUTOCHECKBOX as u32, 0, 44, 290, 440, 22, 0, f);
     for c in [chk_desktop, chk_start, chk_mpp, chk_menu, note, chk_ai] {
         controls.push((c, TASKS));
     }

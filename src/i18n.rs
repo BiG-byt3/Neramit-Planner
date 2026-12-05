@@ -379,7 +379,7 @@ const TH: &[(&str, &str)] = &[
     ("Check for\nUpdates", "ตรวจหา\nอัปเดต"),
     ("AI\nAssistants", "ผู้ช่วย\nAI"),
     ("AI Assistants", "ผู้ช่วย AI"),
-    ("Let AI assistants such as Claude and Codex open, read and change your projects.", "ให้ผู้ช่วย AI เช่น Claude และ Codex เปิด อ่าน และแก้ไขแผนงานของคุณได้"),
+    ("Let AI assistants such as Antigravity, Claude and Codex open, read and change your projects.", "ให้ผู้ช่วย AI เช่น Antigravity, Claude และ Codex เปิด อ่าน และแก้ไขแผนงานของคุณได้"),
     ("Assistants on this PC", "ผู้ช่วย AI ในเครื่องนี้"),
     ("Not installed", "ไม่ได้ติดตั้ง"),
     ("Connected", "เชื่อมต่อแล้ว"),

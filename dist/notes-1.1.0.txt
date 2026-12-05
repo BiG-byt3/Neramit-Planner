@@ -21,7 +21,7 @@ Developers: BiGByte Studio & buildsmart888
 - Gantt Chart UX: Today & Status Date header badges, enriched hover tooltips (Baseline, Slack, Cost, Resources), and Ctrl+Scroll cursor-anchored zoom
 - 4 Ready-to-Use Thai Construction Templates in File > New (2-Story House, 4-Story Office Building, Interior Fit-Out, Road & Infrastructure)
 - Full Dark Mode across dialogs, Gantt, Grid, Reports, Ribbon, Status Bar, Timeline, Board, Calendar, Network Diagram, and Backstage (Options > General / Display or Ctrl+K)
-- MCP: import_boq, payment_schedule, set_payment_schedule, s_curve_report, earned_value_report, cash_flow_report, schedule_health, lookahead_schedule, what_if_delay, list_risks, add_risk, export_xlsx, export_pdf, and export_html_dashboard
+- MCP: import_boq, payment_schedule, set_payment_schedule, s_curve_report, earned_value_report, cash_flow_report, schedule_health, lookahead_schedule, what_if_delay, list_risks, add_risk, export_xlsx, export_pdf, and export_html_dashboard; built-in AI Assistants auto-connect now supports Antigravity (~/.gemini/config/mcp_config.json), Claude Code, Claude Desktop, and Codex
 
 ---
 Neramit Planner 1.1.0 - สำหรับผู้ใช้ไทย
@@ -45,6 +45,6 @@ Neramit Planner 1.1.0 - สำหรับผู้ใช้ไทย
 - รายงานวิเคราะห์และบริหารหน้างานชุดใหม่: ตรวจสอบคุณภาพแผนงาน (Health Score 0-100), แผนงานล่วงหน้า 1-6 สัปดาห์ (Lookahead), รายงานความคืบหน้าประจำสัปดาห์, สรุปต้นทุนแยกตามผู้รับเหมาช่วง/กลุ่มทรัพยากร และทะเบียนความเสี่ยงและปัญหาหน้างาน (Risk Register)
 - เครื่องมือเพิ่มความเร็วในการทำงาน: แถบกรองด่วน (Quick Filter Bar), ค้นหาและแทนที่ (Ctrl+H), Command Palette (Ctrl+K), แก้ไขหลายงานพร้อมกัน (Bulk Edit), จำลองผลกระทบความล่าช้า (What-If Simulator) และศูนย์แจ้งเตือน (Alert Center) บนแถบสถานะ
 - ปรับปรุง Gantt Chart: ป้ายกำกับ Today / Status บนหัวไทม์สเกล, Hover Tooltip แสดง Baseline / Slack / Cost / Resources และซูมด้วย Ctrl+Scroll ตามตำแหน่งเมาส์
-- แม่แบบแผนงานก่อสร้างไทยสำเร็จรูป 4 แบบใน File > New (บ้านพักอาศัย 2 ชั้น, อาคารสำนักงาน 4 ชั้น, งานตกแต่งภายใน, งานถนนและสาธารณูปโภค) พร้อม WBS และงวดงาน
+- แม่แบบแผนงานก่อสร้างไทยสำเร็จรูป 4 แบบในหน้าเริ่มต้น (Home) และ File > New (บ้านพักอาศัย 2 ชั้น, อาคารสำนักงาน 4 ชั้น, งานตกแต่งภายใน, งานถนนและสาธารณูปโภค) พร้อม WBS และงวดงาน
 - รองรับโหมดมืด (Dark Mode) ครบทุกหน้าจอ (Options > General / Display หรือสลับผ่าน Ctrl+K)
-- MCP สำหรับ AI: import_boq, payment_schedule, set_payment_schedule, s_curve_report, earned_value_report, cash_flow_report, schedule_health, lookahead_schedule, what_if_delay, list_risks, add_risk, export_xlsx, export_pdf และ export_html_dashboard
+- MCP สำหรับ AI: import_boq, payment_schedule, set_payment_schedule, s_curve_report, earned_value_report, cash_flow_report, schedule_health, lookahead_schedule, what_if_delay, list_risks, add_risk, export_xlsx, export_pdf และ export_html_dashboard พร้อมเชื่อมต่อผู้ช่วย AI อัตโนมัติสำหรับ Antigravity (~/.gemini/config/mcp_config.json), Claude Code, Claude Desktop และ Codex

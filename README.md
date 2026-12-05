@@ -116,7 +116,7 @@ NeramitPlanner.exe --convert project.xml project.mpp
 
 ## เชื่อมต่อผู้ช่วย AI (MCP)
 
-`NeramitPlanner.exe --mcp` ทำงานเป็น MCP server (stdio) ให้ผู้ช่วย AI เช่น Claude Code, Claude Desktop และ Codex
+`NeramitPlanner.exe --mcp` ทำงานเป็น MCP server (stdio) ให้ผู้ช่วย AI เช่น Antigravity, Claude Code, Claude Desktop และ Codex
 เปิด อ่าน แก้ไข และบันทึกแผนงานได้ โดยใช้โค้ดชุดเดียวกับคำสั่งในโปรแกรม (แปลงค่าเซลล์ ตรวจลิงก์วน คำนวณตาราง Undo)
 
 - การแก้ไขอยู่ในหน่วยความจำจนกว่าจะเรียก `save` และไม่เขียนทับ .mpp ต้นฉบับ
@@ -132,9 +132,9 @@ NeramitPlanner.exe --convert project.xml project.mpp
 | BOQ / งวดงาน | `import_boq` (BOQ .xlsx/.csv เป็นงาน) `payment_schedule` `set_payment_schedule` (เงื่อนไขสัญญา งวด หรือสร้างจากเหตุการณ์สำคัญ) |
 | บันทึก | `save` (.neramit .xml หรือ .mpp ไฟล์ใหม่) `export` (.pdf .xlsx .csv .xml) |
 
-เปิด/ปิดการเชื่อมต่อทีละตัวได้ที่ Help > AI Assistants (หรือ File > Options > AI Assistants) ซึ่งแสดงสถานะของ Claude Code, Claude Desktop และ Codex
+เปิด/ปิดการเชื่อมต่อทีละตัวได้ที่ Help > AI Assistants (หรือ File > Options > AI Assistants) ซึ่งแสดงสถานะของ Antigravity, Claude Code, Claude Desktop และ Codex
 ลงทะเบียนกับผู้ช่วย AI: ติ๊กใน Setup หรือสั่ง `NeramitPlanner.exe --connect-ai` (ถอนด้วย `--disconnect-ai`; ถอนการติดตั้งก็ถอนให้)
-ซึ่งเพิ่มเฉพาะรายการ `neramit-planner` ใน `%APPDATA%\Claude\claude_desktop_config.json`, `%USERPROFILE%\.codex\config.toml`
+ซึ่งเพิ่มเฉพาะรายการ `neramit-planner` ใน `%USERPROFILE%\.gemini\config\mcp_config.json` (Antigravity), `%APPDATA%\Claude\claude_desktop_config.json`, `%USERPROFILE%\.codex\config.toml`
 และ `claude mcp add --scope user` ของ Claude Code หรือเพิ่มเองได้:
 
 ```
