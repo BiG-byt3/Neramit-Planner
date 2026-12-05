@@ -1,4 +1,5 @@
 Neramit Planner 1.1.0 - for Thai users
+Developers: BiGByte Studio & buildsmart888
 - Add Thai holidays: public holidays and substitution days for every year of the project (Buddhist holidays built in for 2025-2027; add other years in thai-holidays.txt)
 - Work week presets: Office (Mon-Fri), Construction site (Mon-Sat)
 - New S-Curve report: cumulative planned vs actual progress, weighted by cost, work or duration, with period and phase tables you can copy to Excel
@@ -24,6 +25,7 @@ Neramit Planner 1.1.0 - for Thai users
 
 ---
 Neramit Planner 1.1.0 - สำหรับผู้ใช้ไทย
+ผู้พัฒนา: BiGByte Studio & buildsmart888
 - เพิ่มวันหยุดไทย: วันหยุดนักขัตฤกษ์และวันหยุดชดเชยทุกปีตลอดช่วงโครงการ (มีวันหยุดทางพุทธศาสนาปี 2568-2570 ในตัว ปีอื่นเพิ่มได้ในไฟล์ thai-holidays.txt)
 - แบบสำเร็จรูปวันทำงาน: สำนักงาน (จ.-ศ.) และไซต์ก่อสร้าง (จ.-ส.)
 - รายงานใหม่ กราฟ S-Curve: ผลงานตามแผนสะสมเทียบผลงานจริง ถ่วงน้ำหนักตามค่างาน ชั่วโมงงาน หรือระยะเวลา พร้อมตารางรายงวดและรายหมวดงานที่คัดลอกไป Excel ได้

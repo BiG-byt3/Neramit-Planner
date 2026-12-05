@@ -4,7 +4,7 @@
 เปิด แก้ไข และบันทึกไฟล์ .mpp / .mpt และ XML ได้โดยตรง ไม่ต้อง Login ใช้แบบ exe ไฟล์เดียว หรือติดตั้งด้วย `NeramitPlanner-Setup.exe` (ไม่ต้องใช้สิทธิ์ Admin)
 ภาษาอังกฤษเป็นค่าเริ่มต้น (สลับเป็นภาษาไทยได้ที่ปุ่มภาษาบนแถบชื่อ หรือ File > Options > Language โปรแกรมจะจำภาษาที่เลือกไว้)
 
-**Neramit Planner Made by BiGByte Studio**
+**Neramit Planner Made by BiGByte Studio & buildsmart888**
 
 ## ดาวน์โหลด
 
@@ -245,4 +245,4 @@ Ctrl+ล้อเมาส์ (Zoom timescale), Shift+ล้อเมาส์ (
 
 ---
 
-© 2026 Neramit Planner Made by BiGByte Studio
+© 2026 Neramit Planner Made by BiGByte Studio & buildsmart888

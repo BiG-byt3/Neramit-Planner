@@ -703,8 +703,8 @@ unsafe fn paint(u: &Ui) {
     DeleteObject(line as HGDIOBJ);
     SelectObject(dc, u.font as HGDIOBJ);
     SetTextColor(dc, 0x00808080);
-    let mut r = RECT { left: px(16), top: rc.bottom - px(36), right: px(300), bottom: rc.bottom - px(14) };
-    let cw = wide("Neramit Planner Made by BiGByte Studio");
+    let mut r = RECT { left: px(16), top: rc.bottom - px(36), right: px(380), bottom: rc.bottom - px(14) };
+    let cw = wide("Neramit Planner Made by BiGByte Studio & buildsmart888");
     DrawTextW(dc, cw.as_ptr(), -1, &mut r, DT_SINGLELINE);
     SelectObject(dc, old);
     EndPaint(u.hwnd, &ps);
