@@ -1,0 +1,70 @@
+name: Release Windows Binaries
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to attach binaries to (e.g. v1.1.0)'
+        required: true
+        default: 'v1.1.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build NeramitPlanner.exe (Release)
+        run: cargo build --release
+
+      - name: Build NeramitPlanner-Setup.exe (Installer)
+        run: cargo build --release --manifest-path installer/Cargo.toml
+
+      - name: Compute SHA-256 checksums
+        shell: pwsh
+        run: |
+          $files = @(
+            "target/release/NeramitPlanner.exe",
+            "installer/target/release/NeramitPlanner-Setup.exe"
+          )
+          $lines = foreach ($f in $files) {
+            $h = (Get-FileHash -Algorithm SHA256 $f).Hash.ToLower()
+            "$h  $(Split-Path -Leaf $f)"
+          }
+          $lines | Out-File -Encoding ascii SHA256SUMS.txt
+          Get-Content SHA256SUMS.txt
+
+      - name: Upload assets to GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $ver = $tag.TrimStart('v')
+          $notes = "dist/notes-$ver.txt"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            if (Test-Path $notes) {
+              gh release create $tag --title "Neramit Planner $ver" --notes-file $notes
+            } else {
+              gh release create $tag --title "Neramit Planner $ver" --generate-notes
+            }
+          }
+          gh release upload $tag `
+            target/release/NeramitPlanner.exe `
+            installer/target/release/NeramitPlanner-Setup.exe `
+            SHA256SUMS.txt `
+            --clobber
