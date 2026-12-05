@@ -167,6 +167,9 @@ impl Server {
             "schedule_health" => schedule_health_tool(&self.doc(a)?.app, a),
             "lookahead_schedule" => lookahead_schedule_tool(&self.doc(a)?.app, a),
             "what_if_delay" => what_if_delay_tool(&self.doc(a)?.app, a),
+            "list_risks" => Ok(list_risks_tool(&self.doc(a)?.app)),
+            "add_risk" => self.change(a, add_risk_tool),
+            "export_html_dashboard" => self.export_html_dashboard(a),
             "export_xlsx" => self.export_xlsx(a),
             "export_pdf" => self.export_pdf(a),
             "undo" => self.undo(a),
@@ -422,6 +425,20 @@ impl Server {
             other => return Err(format!("Unknown report '{other}'. Expected: gantt, s_curve, payments, earned_value, cash_flow, cost_overview")),
         }
         Ok(json!({ "exported": path.display().to_string(), "format": "pdf", "report": report }))
+    }
+
+    fn export_html_dashboard(&mut self, a: &Value) -> Result<Value, String> {
+        let mut path = PathBuf::from(req_str(a, "path")?);
+        if ext_of(&path) != "html" {
+            path.set_extension("html");
+        }
+        let overwrite = opt_bool(a, "overwrite")?.unwrap_or(false);
+        if path.exists() && !overwrite {
+            return Err(format!("{} already exists: pass overwrite: true to replace it.", path.display()));
+        }
+        let d = self.doc(a)?;
+        crate::dashboard::write_html(&path, &d.app)?;
+        Ok(json!({ "exported": path.display().to_string(), "format": "html" }))
     }
 }
 
@@ -1088,6 +1105,68 @@ fn what_if_delay_tool(app: &App, a: &Value) -> Result<Value, String> {
     }))
 }
 
+fn list_risks_tool(app: &App) -> Value {
+    let items: Vec<Value> = app
+        .doc
+        .risks
+        .iter()
+        .map(|r| {
+            json!({
+                "id": r.id,
+                "title": r.title,
+                "category": r.category,
+                "probability": r.probability,
+                "impact": r.impact,
+                "score": r.score(),
+                "level": r.level(),
+                "status": r.status.label(),
+                "owner": r.owner,
+                "mitigation": r.mitigation,
+                "task_uid": r.task_uid,
+            })
+        })
+        .collect();
+    json!({ "count": items.len(), "risks": items })
+}
+
+fn add_risk_tool(app: &mut App, a: &Value) -> Result<Value, String> {
+    let title = req_str(a, "title")?.trim().to_string();
+    if title.is_empty() {
+        return Err("title is required".into());
+    }
+    let id = app.doc.risks.iter().map(|r| r.id).max().unwrap_or(0) + 1;
+    let probability = opt_u64(a, "probability")?.unwrap_or(3).clamp(1, 5) as u8;
+    let impact = opt_u64(a, "impact")?.unwrap_or(3).clamp(1, 5) as u8;
+    let status = match opt_str(a, "status")?.unwrap_or("open").to_lowercase().as_str() {
+        "mitigated" => crate::model::RiskStatus::Mitigated,
+        "closed" => crate::model::RiskStatus::Closed,
+        _ => crate::model::RiskStatus::Open,
+    };
+    let task_uid = if let Some(u) = opt_u64(a, "task_uid")? {
+        Some(u as u32)
+    } else if let Some(tid) = opt_u64(a, "task_id")? {
+        let i = (tid as usize).checked_sub(1).ok_or("task_id starts at 1")?;
+        Some(app.doc.tasks.get(i).ok_or("task_id out of range")?.uid)
+    } else {
+        None
+    };
+    let item = crate::model::RiskItem {
+        id,
+        title,
+        category: opt_str(a, "category")?.unwrap_or("Schedule").to_string(),
+        probability,
+        impact,
+        owner: opt_str(a, "owner")?.unwrap_or("").to_string(),
+        mitigation: opt_str(a, "mitigation")?.unwrap_or("").to_string(),
+        status,
+        task_uid,
+    };
+    let score = item.score();
+    let level = item.level();
+    app.doc.risks.push(item);
+    Ok(json!({ "id": id, "score": score, "level": level }))
+}
+
 fn set_payment_schedule(app: &mut App, a: &Value) -> Result<Value, String> {
     let plan = &mut app.doc.payments;
     if let Some(v) = opt_f64(a, "contract_value")? {
@@ -1747,6 +1826,21 @@ fn tools() -> Vec<Value> {
             "mode": { "type": "string", "enum": ["duration", "start"], "default": "duration" },
             "status_date": { "type": "string", "description": "YYYY-MM-DD" },
         }), &["days"], true),
+        tool("list_risks", "List risks", "List all entries in the project's Risk Register & Issue Log.", json!({}), &[], true),
+        tool("add_risk", "Add risk", "Add a risk or site issue to the project's Risk Register (P 1-5, I 1-5, score = P*I).", json!({
+            "title": { "type": "string" },
+            "category": { "type": "string", "default": "Schedule" },
+            "probability": { "type": "integer", "minimum": 1, "maximum": 5, "default": 3 },
+            "impact": { "type": "integer", "minimum": 1, "maximum": 5, "default": 3 },
+            "owner": { "type": "string" },
+            "mitigation": { "type": "string" },
+            "status": { "type": "string", "enum": ["open", "mitigated", "closed"], "default": "open" },
+            "task_id": { "type": "integer" },
+        }), &["title"], false),
+        tool("export_html_dashboard", "Export HTML dashboard", "Write a single-file offline interactive Executive Dashboard (.html) with S-Curve, Cash Flow, Payments, Lookahead, Risks, and searchable task table.", json!({
+            "path": { "type": "string", "description": "Output .html file path" },
+            "overwrite": { "type": "boolean" },
+        }), &["path"], false),
     ]
 }
 
@@ -1890,6 +1984,12 @@ mod tests {
         assert!(la["count"].as_u64().unwrap() >= 1);
         let wi = call(&mut s, "what_if_delay", json!({ "task_id": 2, "days": 5, "mode": "duration" }));
         assert!(wi["project_delta_days"].as_i64().unwrap() >= 5);
+        let rk = call(&mut s, "add_risk", json!({ "title": "Material shortage", "probability": 4, "impact": 5, "task_id": 2 }));
+        assert_eq!(rk["score"], json!(20));
+        assert_eq!(call(&mut s, "list_risks", json!({}))["count"], json!(1));
+        let html_path = dir.join("dash.html");
+        call(&mut s, "export_html_dashboard", json!({ "path": html_path.display().to_string(), "overwrite": true }));
+        assert!(std::fs::read_to_string(&html_path).unwrap().contains("Material shortage"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -42,6 +42,12 @@ pub enum ReportKind {
     ScheduleHealth,
     /// 2-4 week site lookahead schedule (In Progress)
     Lookahead,
+    /// Project Risk Register & Issue Log (Dashboards)
+    RiskRegister,
+    /// Weekly site progress report for project owners (In Progress)
+    WeeklyProgress,
+    /// Subcontractor / Resource Group cost & work summary (Costs)
+    GroupCostSummary,
 }
 
 impl ReportKind {
@@ -71,16 +77,19 @@ impl ReportKind {
             ReportKind::Payments => "Payment Schedule",
             ReportKind::ScheduleHealth => "Schedule Health Check",
             ReportKind::Lookahead => "Lookahead Schedule",
+            ReportKind::RiskRegister => "Risk Register",
+            ReportKind::WeeklyProgress => "Weekly Progress Report",
+            ReportKind::GroupCostSummary => "Cost by Resource Group",
         }
     }
 
     /// The Report tab menus: Dashboards, Resources, Costs, In Progress.
     pub fn menu(key: &str) -> &'static [ReportKind] {
         match key {
-            "rep_dash" => &[ReportKind::Burndown, ReportKind::CostOverview, ReportKind::ProjectOverview, ReportKind::ScheduleHealth, ReportKind::UpcomingTasks, ReportKind::WorkOverview],
+            "rep_dash" => &[ReportKind::Burndown, ReportKind::CostOverview, ReportKind::ProjectOverview, ReportKind::RiskRegister, ReportKind::ScheduleHealth, ReportKind::UpcomingTasks, ReportKind::WorkOverview],
             "rep_res" => &[ReportKind::OverallocatedResources, ReportKind::ResourceOverview],
-            "rep_cost" => &[ReportKind::CashFlow, ReportKind::CostOverruns, ReportKind::EarnedValue, ReportKind::Payments, ReportKind::ResourceCostOverview, ReportKind::TaskCostOverview],
-            "rep_prog" => &[ReportKind::CriticalTasks, ReportKind::LateTasks, ReportKind::Lookahead, ReportKind::MilestoneReport, ReportKind::SCurve, ReportKind::SlippingTasks],
+            "rep_cost" => &[ReportKind::CashFlow, ReportKind::CostOverruns, ReportKind::EarnedValue, ReportKind::GroupCostSummary, ReportKind::Payments, ReportKind::ResourceCostOverview, ReportKind::TaskCostOverview],
+            "rep_prog" => &[ReportKind::CriticalTasks, ReportKind::LateTasks, ReportKind::Lookahead, ReportKind::MilestoneReport, ReportKind::SCurve, ReportKind::SlippingTasks, ReportKind::WeeklyProgress],
             _ => &[],
         }
     }
@@ -166,6 +175,12 @@ pub fn report_view(app: &mut App, ui: &mut Ui, area: Rect) {
             ReportKind::Payments => payment_schedule(app, ui),
             ReportKind::ScheduleHealth => schedule_health(app, ui),
             ReportKind::Lookahead => lookahead_schedule(app, ui),
+            ReportKind::RiskRegister => risk_register_report(app, ui),
+            ReportKind::WeeklyProgress => weekly_progress_report(app, ui),
+            ReportKind::GroupCostSummary => {
+                group_cost_summary(app, ui);
+                None
+            }
         };
         ui.add_space(30.0);
     });
@@ -1410,6 +1425,192 @@ fn lookahead_schedule(app: &mut App, ui: &mut Ui) -> Option<u32> {
     let headers = ["Name", "Status", "Start", "Finish", "Duration", "% Complete", "Critical", "Resources"];
     copy_button(ui, "la_copy", &headers, &rows);
     task_table(ui, "la_t", &headers, &rows, &uids)
+}
+
+// ================================================================ Risk Register Report
+
+fn risk_register_report(app: &mut App, ui: &mut Ui) -> Option<u32> {
+    if ui.button(tr("Edit Risk Register...")).clicked() {
+        app.dialog = Some(crate::dialogs::Dialog::Risks(crate::risks::RiskState::from_doc(&app.doc)));
+    }
+    ui.add_space(6.0);
+    let open = app.doc.risks.iter().filter(|r| r.status == crate::model::RiskStatus::Open).count();
+    let high = app.doc.risks.iter().filter(|r| r.status == crate::model::RiskStatus::Open && r.score() >= 15).count();
+    let med = app.doc.risks.iter().filter(|r| r.status == crate::model::RiskStatus::Open && (6..15).contains(&r.score())).count();
+    let closed = app.doc.risks.iter().filter(|r| r.status != crate::model::RiskStatus::Open).count();
+    kpis(
+        ui,
+        &[
+            (open.to_string(), "Open Risks"),
+            (high.to_string(), "High Open Risks"),
+            (med.to_string(), "Medium Risks"),
+            (closed.to_string(), "Mitigated / Closed"),
+        ],
+    );
+    if app.doc.risks.is_empty() {
+        note(ui, "No risks recorded yet. Click 'Edit Risk Register...' to add risks.");
+        return None;
+    }
+    heading(ui, "Risk Register & Issue Log");
+    let mut sorted = app.doc.risks.clone();
+    sorted.sort_by(|a, b| b.score().cmp(&a.score()));
+    let rows: Vec<Vec<String>> = sorted
+        .iter()
+        .map(|r| {
+            let task_name = r.task_uid.and_then(|u| app.doc.index_of_uid(u)).map(|i| app.doc.tasks[i].name.clone()).unwrap_or_default();
+            vec![
+                r.title.clone(),
+                r.category.clone(),
+                format!("{}x{} = {} ({})", r.probability, r.impact, r.score(), tr(r.level())),
+                tr(r.status.label()).to_string(),
+                r.owner.clone(),
+                task_name,
+                r.mitigation.clone(),
+            ]
+        })
+        .collect();
+    let uids: Vec<Option<u32>> = sorted.iter().map(|r| r.task_uid).collect();
+    let headers = ["Title", "Category", "Risk Score", "Status", "Owner", "Linked Task", "Mitigation"];
+    copy_button(ui, "rk_copy", &headers, &rows);
+    task_table(ui, "rk_t", &headers, &rows, &uids)
+}
+
+// ================================================================ Weekly Site Progress Report
+
+fn weekly_progress_report(app: &App, ui: &mut Ui) -> Option<u32> {
+    let status = app.status_instant().date();
+    let week_ago = status - chrono::Duration::days(7);
+    let next_week = status + chrono::Duration::days(7);
+    let sc = crate::scurve::compute(&app.doc, status, 0, 0);
+    let pay = crate::payments::schedule(&app.doc, status);
+    let lv = leaves(app);
+    let completed: Vec<&Task> = lv.iter().copied().filter(|t| t.percent_complete >= 100 && t.finish >= week_ago && t.finish <= status).collect();
+    let active: Vec<&Task> = lv.iter().copied().filter(|t| t.percent_complete < 100 && t.start <= status).collect();
+    let late: Vec<&Task> = active.iter().copied().filter(|t| t.finish < status).collect();
+    let upcoming: Vec<&Task> = lv.iter().copied().filter(|t| t.percent_complete < 100 && t.start > status && t.start <= next_week).collect();
+
+    kpis(
+        ui,
+        &[
+            (pct(sc.actual_at_status), "Actual"),
+            (pct(sc.plan_at_status), "Planned"),
+            (completed.len().to_string(), "Completed This Week"),
+            (late.len().to_string(), "Late Tasks"),
+            (money(pay.due_net), "Ready to bill (net)"),
+        ],
+    );
+    note(ui, &crate::i18n::trf("Reporting week: {} to {}", &[&app.fmt_date(week_ago), &app.fmt_date(status)]));
+
+    let mut jump = None;
+    let render_sec = |ui: &mut Ui, title: &str, id: &str, list: &[&Task]| -> Option<u32> {
+        heading(ui, title);
+        let rows: Vec<Vec<String>> = list
+            .iter()
+            .map(|t| vec![t.name.clone(), app.fmt_date(t.start), app.fmt_finish(t.finish), format!("{}%", t.percent_complete), app.doc.resource_names(t)])
+            .collect();
+        let uids: Vec<Option<u32>> = list.iter().map(|t| Some(t.uid)).collect();
+        let headers = ["Name", "Start", "Finish", "% Complete", "Resources"];
+        copy_button(ui, &format!("{id}_c"), &headers, &rows);
+        task_table(ui, id, &headers, &rows, &uids)
+    };
+    jump = jump.or(render_sec(ui, "Completed This Week", "wp_done", &completed));
+    jump = jump.or(render_sec(ui, "Active & Late Tasks", "wp_act", &active));
+    jump = jump.or(render_sec(ui, "Planned Next Week", "wp_next", &upcoming));
+    jump
+}
+
+// ================================================================ Subcontractor / Resource Group Cost Summary
+
+#[derive(Clone, Debug)]
+pub struct GroupCostRow {
+    pub group: String,
+    pub tasks: usize,
+    pub work_hours: f64,
+    pub total_cost: f64,
+    pub actual_cost: f64,
+    pub remaining_cost: f64,
+}
+
+pub fn compute_group_costs(doc: &crate::model::Project) -> Vec<GroupCostRow> {
+    let mut map: std::collections::BTreeMap<String, (usize, f64, f64, f64)> = std::collections::BTreeMap::new();
+    let res_by_uid: std::collections::HashMap<u32, &crate::model::Resource> = doc.resources.iter().map(|r| (r.uid, r)).collect();
+    for t in &doc.tasks {
+        if t.is_summary || !t.active {
+            continue;
+        }
+        if t.resources.is_empty() {
+            let e = map.entry(crate::i18n::tr_raw("Unassigned / Fixed Cost").to_string()).or_default();
+            e.0 += 1;
+            e.1 += t.work_min as f64 / 60.0;
+            e.2 += t.cost;
+            e.3 += t.actual_cost;
+        } else {
+            let n = t.resources.len() as f64;
+            for a in &t.resources {
+                let grp = res_by_uid
+                    .get(a)
+                    .map(|r| if r.group.trim().is_empty() { r.name.clone() } else { r.group.trim().to_string() })
+                    .unwrap_or_else(|| crate::i18n::tr_raw("General").to_string());
+                let e = map.entry(grp).or_default();
+                e.0 += 1;
+                e.1 += (t.work_min as f64 / 60.0) / n;
+                e.2 += t.cost / n;
+                e.3 += t.actual_cost / n;
+            }
+        }
+    }
+    let mut out: Vec<GroupCostRow> = map
+        .into_iter()
+        .map(|(group, (tasks, work_hours, total_cost, actual_cost))| GroupCostRow {
+            group,
+            tasks,
+            work_hours,
+            total_cost,
+            actual_cost,
+            remaining_cost: (total_cost - actual_cost).max(0.0),
+        })
+        .collect();
+    out.sort_by(|a, b| b.total_cost.partial_cmp(&a.total_cost).unwrap_or(std::cmp::Ordering::Equal));
+    out
+}
+
+fn group_cost_summary(app: &App, ui: &mut Ui) {
+    let groups = compute_group_costs(&app.doc);
+    let tot: f64 = groups.iter().map(|g| g.total_cost).sum();
+    let act: f64 = groups.iter().map(|g| g.actual_cost).sum();
+    let rem: f64 = groups.iter().map(|g| g.remaining_cost).sum();
+    kpis(
+        ui,
+        &[
+            (groups.len().to_string(), "Groups / Subcontractors"),
+            (money(tot), "Total Cost"),
+            (money(act), "Actual Cost"),
+            (money(rem), "Remaining Cost"),
+        ],
+    );
+    if !groups.is_empty() {
+        let labels: Vec<String> = groups.iter().take(12).map(|g| g.group.clone()).collect();
+        let costs: Vec<f64> = groups.iter().take(12).map(|g| g.total_cost).collect();
+        let actuals: Vec<f64> = groups.iter().take(12).map(|g| g.actual_cost).collect();
+        heading(ui, "Cost by Resource Group");
+        bar_chart_with_tip(ui, 250.0, &labels, &[("Total Cost", BLUE, costs), ("Actual Cost", theme::GREEN, actuals)], &money_axis, &money);
+    }
+    heading(ui, "Cost Breakdown by Group / Subcontractor");
+    let mut rows: Vec<Vec<String>> = groups
+        .iter()
+        .map(|g| vec![g.group.clone(), g.tasks.to_string(), format!("{:.1} hrs", g.work_hours), money(g.total_cost), money(g.actual_cost), money(g.remaining_cost)])
+        .collect();
+    rows.push(vec![
+        tr("Total").to_string(),
+        groups.iter().map(|g| g.tasks).sum::<usize>().to_string(),
+        format!("{:.1} hrs", groups.iter().map(|g| g.work_hours).sum::<f64>()),
+        money(tot),
+        money(act),
+        money(rem),
+    ]);
+    let headers = ["Group / Subcontractor", "Tasks", "Work", "Total Cost", "Actual Cost", "Remaining Cost"];
+    copy_button(ui, "gc_copy", &headers, &rows);
+    table(ui, "gc_t", &headers, &rows);
 }
 
 #[cfg(test)]

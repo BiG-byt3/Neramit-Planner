@@ -84,6 +84,8 @@ pub struct ExportData {
     pub scurve: Option<crate::scurve::SCurve>,
     pub payments: Option<ExportPayments>,
     pub cash_flow: Option<crate::reports::CashFlowData>,
+    pub risks: Vec<(String, String, u8, u8, u8, String, String, String, String)>,
+    pub group_costs: Vec<crate::reports::GroupCostRow>,
     pub loc: Locale,
     pub show_critical: bool,
     pub calendar: crate::model::Calendar,
@@ -178,6 +180,15 @@ impl ExportData {
             schedule: crate::payments::schedule(doc, status_date),
         });
         let cash_flow = (!doc.tasks.is_empty()).then(|| crate::reports::compute_cash_flow(doc, status_date));
+        let risks = doc
+            .risks
+            .iter()
+            .map(|r| {
+                let tn = r.task_uid.and_then(|u| doc.index_of_uid(u)).map(|i| doc.tasks[i].name.clone()).unwrap_or_default();
+                (r.title.clone(), r.category.clone(), r.probability, r.impact, r.score(), tr_raw(r.status.label()).to_string(), r.owner.clone(), tn, r.mitigation.clone())
+            })
+            .collect();
+        let group_costs = crate::reports::compute_group_costs(doc);
         let mut sub: Vec<String> = Vec::new();
         if !doc.company.trim().is_empty() {
             sub.push(doc.company.trim().to_string());
@@ -198,6 +209,8 @@ impl ExportData {
             scurve,
             payments,
             cash_flow,
+            risks,
+            group_costs,
             loc: app.loc.clone(),
             show_critical: doc.formatting.show_critical,
             calendar: doc.calendar.clone(),
@@ -651,6 +664,82 @@ fn xlsx(path: &Path, d: &ExportData) -> Result<(), rust_xlsxwriter::XlsxError> {
             }
             ws.set_landscape();
         }
+    }
+
+    // ---------------- Cost by Resource Group
+    if !d.group_costs.is_empty() {
+        let ws = wb.add_worksheet();
+        ws.set_name(excel_sheet_name(tr_raw("Cost by Resource Group")))?;
+        let bold = base.clone().set_bold();
+        let moneyf = base.clone().set_num_format(money_fmt).set_align(FormatAlign::Right);
+        let moneyb = bold.clone().set_num_format(money_fmt).set_align(FormatAlign::Right);
+        let cols: [(&str, f64); 6] = [
+            ("Group / Subcontractor", 30.0),
+            ("Tasks", 10.0),
+            ("Work", 12.0),
+            ("Total Cost", 16.0),
+            ("Actual Cost", 16.0),
+            ("Remaining Cost", 16.0),
+        ];
+        for (c, (name, w)) in cols.iter().enumerate() {
+            ws.set_column_width(c as u16, *w)?;
+            ws.write_string_with_format(0, c as u16, tr_raw(name), &header)?;
+        }
+        ws.set_row_height(0, 22)?;
+        ws.set_freeze_panes(1, 0)?;
+        let mut r = 1u32;
+        for g in &d.group_costs {
+            ws.write_string_with_format(r, 0, &g.group, &base)?;
+            ws.write_number_with_format(r, 1, g.tasks as f64, &base)?;
+            ws.write_number_with_format(r, 2, (g.work_hours * 10.0).round() / 10.0, &base)?;
+            ws.write_number_with_format(r, 3, g.total_cost, &moneyf)?;
+            ws.write_number_with_format(r, 4, g.actual_cost, &moneyf)?;
+            ws.write_number_with_format(r, 5, g.remaining_cost, &moneyf)?;
+            r += 1;
+        }
+        ws.write_string_with_format(r, 0, tr_raw("Total"), &bold)?;
+        ws.write_number_with_format(r, 1, d.group_costs.iter().map(|g| g.tasks).sum::<usize>() as f64, &bold)?;
+        ws.write_number_with_format(r, 2, (d.group_costs.iter().map(|g| g.work_hours).sum::<f64>() * 10.0).round() / 10.0, &bold)?;
+        ws.write_number_with_format(r, 3, d.group_costs.iter().map(|g| g.total_cost).sum::<f64>(), &moneyb)?;
+        ws.write_number_with_format(r, 4, d.group_costs.iter().map(|g| g.actual_cost).sum::<f64>(), &moneyb)?;
+        ws.write_number_with_format(r, 5, d.group_costs.iter().map(|g| g.remaining_cost).sum::<f64>(), &moneyb)?;
+        ws.set_landscape();
+    }
+
+    // ---------------- Risk Register
+    if !d.risks.is_empty() {
+        let ws = wb.add_worksheet();
+        ws.set_name(excel_sheet_name(tr_raw("Risk Register")))?;
+        let cols: [(&str, f64); 9] = [
+            ("Title", 28.0),
+            ("Category", 16.0),
+            ("P", 6.0),
+            ("I", 6.0),
+            ("Risk Score", 12.0),
+            ("Status", 12.0),
+            ("Owner", 16.0),
+            ("Linked Task", 26.0),
+            ("Mitigation", 36.0),
+        ];
+        for (c, (name, w)) in cols.iter().enumerate() {
+            ws.set_column_width(c as u16, *w)?;
+            ws.write_string_with_format(0, c as u16, tr_raw(name), &header)?;
+        }
+        ws.set_row_height(0, 22)?;
+        ws.set_freeze_panes(1, 0)?;
+        for (k, (title, cat, p, im, sc, st, owner, tn, mit)) in d.risks.iter().enumerate() {
+            let row = (k + 1) as u32;
+            ws.write_string_with_format(row, 0, title, &base)?;
+            ws.write_string_with_format(row, 1, cat, &base)?;
+            ws.write_number_with_format(row, 2, *p as f64, &base)?;
+            ws.write_number_with_format(row, 3, *im as f64, &base)?;
+            ws.write_number_with_format(row, 4, *sc as f64, &base)?;
+            ws.write_string_with_format(row, 5, st, &base)?;
+            ws.write_string_with_format(row, 6, owner, &base)?;
+            ws.write_string_with_format(row, 7, tn, &base)?;
+            ws.write_string_with_format(row, 8, mit, &base)?;
+        }
+        ws.set_landscape();
     }
 
     // ---------------- Project summary
@@ -2116,6 +2205,75 @@ pub fn report_pdf_bytes(app: &App, kind: crate::reports::ReportKind) -> Vec<u8> 
                 &[0, 1, 1, 1, 2, 2, 1, 0],
                 &rows,
             );
+        }
+        ReportKind::RiskRegister => {
+            let open = doc.risks.iter().filter(|r| r.status == crate::model::RiskStatus::Open).count();
+            let high = doc.risks.iter().filter(|r| r.status == crate::model::RiskStatus::Open && r.score() >= 15).count();
+            pdf.kpis(&[
+                (doc.risks.len().to_string(), tr_raw("Risks").into()),
+                (open.to_string(), tr_raw("Open Risks").into()),
+                (high.to_string(), tr_raw("High Open Risks").into()),
+            ]);
+            pdf.heading(tr_raw("Risk Register & Issue Log"));
+            let mut sorted = doc.risks.clone();
+            sorted.sort_by(|a, b| b.score().cmp(&a.score()));
+            let rows: Vec<Vec<String>> = sorted
+                .iter()
+                .map(|r| {
+                    let tn = r.task_uid.and_then(|u| doc.index_of_uid(u)).map(|i| doc.tasks[i].name.clone()).unwrap_or_default();
+                    vec![r.title.clone(), r.category.clone(), format!("{}x{}={}", r.probability, r.impact, r.score()), tr_raw(r.status.label()).into(), r.owner.clone(), tn, r.mitigation.clone()]
+                })
+                .collect();
+            pdf.table(&[tr_raw("Title"), tr_raw("Category"), tr_raw("Risk Score"), tr_raw("Status"), tr_raw("Owner"), tr_raw("Linked Task"), tr_raw("Mitigation")], &[1.8, 1.0, 0.8, 0.8, 1.0, 1.5, 2.2], &[0, 0, 1, 1, 0, 0, 0], &rows);
+        }
+        ReportKind::WeeklyProgress => {
+            let week_ago = status - chrono::Duration::days(7);
+            let next_week = status + chrono::Duration::days(7);
+            let sc = crate::scurve::compute(doc, status, 0, 0);
+            let pay = crate::payments::schedule(doc, status);
+            let lv: Vec<&crate::model::Task> = doc.tasks.iter().filter(|t| !t.is_summary && t.active).collect();
+            let completed: Vec<&crate::model::Task> = lv.iter().copied().filter(|t| t.percent_complete >= 100 && t.finish >= week_ago && t.finish <= status).collect();
+            let active: Vec<&crate::model::Task> = lv.iter().copied().filter(|t| t.percent_complete < 100 && t.start <= status).collect();
+            let upcoming: Vec<&crate::model::Task> = lv.iter().copied().filter(|t| t.percent_complete < 100 && t.start > status && t.start <= next_week).collect();
+            pdf.kpis(&[
+                (pct(sc.actual_at_status), tr_raw("Actual").into()),
+                (pct(sc.plan_at_status), tr_raw("Planned").into()),
+                (completed.len().to_string(), tr_raw("Completed This Week").into()),
+                (active.iter().filter(|t| t.finish < status).count().to_string(), tr_raw("Late Tasks").into()),
+                (money(pay.due_net), tr_raw("Ready to bill (net)").into()),
+            ]);
+            let to_rows = |list: &[&crate::model::Task]| -> Vec<Vec<String>> {
+                list.iter().map(|t| vec![t.name.clone(), app.fmt_date(t.start), app.fmt_finish(t.finish), format!("{}%", t.percent_complete), doc.resource_names(t)]).collect()
+            };
+            for (h, list) in [(tr_raw("Completed This Week"), &completed), (tr_raw("Active & Late Tasks"), &active), (tr_raw("Planned Next Week"), &upcoming)] {
+                if !list.is_empty() {
+                    pdf.heading(h);
+                    pdf.table(&[tr_raw("Name"), tr_raw("Start"), tr_raw("Finish"), tr_raw("% Complete"), tr_raw("Resources")], &[3.0, 1.0, 1.0, 0.8, 1.8], &[0, 1, 1, 2, 0], &to_rows(list));
+                }
+            }
+        }
+        ReportKind::GroupCostSummary => {
+            let groups = crate::reports::compute_group_costs(doc);
+            let tot: f64 = groups.iter().map(|g| g.total_cost).sum();
+            let act: f64 = groups.iter().map(|g| g.actual_cost).sum();
+            let rem: f64 = groups.iter().map(|g| g.remaining_cost).sum();
+            pdf.kpis(&[
+                (groups.len().to_string(), tr_raw("Groups / Subcontractors").into()),
+                (money(tot), tr_raw("Total Cost").into()),
+                (money(act), tr_raw("Actual Cost").into()),
+                (money(rem), tr_raw("Remaining Cost").into()),
+            ]);
+            if !groups.is_empty() {
+                let labels: Vec<String> = groups.iter().take(12).map(|g| g.group.clone()).collect();
+                pdf.heading(tr_raw("Cost by Resource Group"));
+                pdf.bar_chart(170.0, &labels, &[(tr_raw("Total Cost"), blue, groups.iter().take(12).map(|g| g.total_cost).collect()), (tr_raw("Actual Cost"), green, groups.iter().take(12).map(|g| g.actual_cost).collect())], &money);
+            }
+            let mut rows: Vec<Vec<String>> = groups
+                .iter()
+                .map(|g| vec![g.group.clone(), g.tasks.to_string(), format!("{:.1} hrs", g.work_hours), money(g.total_cost), money(g.actual_cost), money(g.remaining_cost)])
+                .collect();
+            rows.push(vec![tr_raw("Total").into(), groups.iter().map(|g| g.tasks).sum::<usize>().to_string(), format!("{:.1} hrs", groups.iter().map(|g| g.work_hours).sum::<f64>()), money(tot), money(act), money(rem)]);
+            pdf.table(&[tr_raw("Group / Subcontractor"), tr_raw("Tasks"), tr_raw("Work"), tr_raw("Total Cost"), tr_raw("Actual Cost"), tr_raw("Remaining Cost")], &[2.6, 0.8, 1.0, 1.2, 1.2, 1.2], &[0, 2, 2, 2, 2, 2], &rows);
         }
         _ => {
             let lv: Vec<&crate::model::Task> = doc.tasks.iter().filter(|t| !t.is_summary && t.active).collect();

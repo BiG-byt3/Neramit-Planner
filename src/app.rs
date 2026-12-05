@@ -896,6 +896,11 @@ pub struct App {
     pub autosave_busy: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Lookahead schedule report horizon in weeks (1..=12, default 2)
     pub lookahead_weeks: u8,
+    /// Quick filter bar above Gantt / Task Sheet
+    pub quick_search: String,
+    /// 0 = All, 1 = Critical, 2 = Late, 3 = Incomplete, 4 = Milestones
+    pub quick_filter: u8,
+    pub show_quick_bar: bool,
 }
 
 impl App {
@@ -1041,6 +1046,9 @@ impl App {
             autosave_sig: None,
             autosave_busy: Default::default(),
             lookahead_weeks: 2,
+            quick_search: String::new(),
+            quick_filter: 0,
+            show_quick_bar: true,
         };
         match open {
             Some(p) => app.open_path(p),
@@ -1387,22 +1395,39 @@ impl App {
         rows
     }
 
-    /// Rows after the filter, in sort order (before grouping).
+    /// Rows after the filter + quick filter bar, in sort order (before grouping).
     fn filtered_rows(&self) -> Vec<usize> {
         let n = self.doc.tasks.len();
         let parents = self.doc.parents();
         let order = self.sorted_order_with(&parents);
-        if self.filter.kind == TaskFilter::All {
+        let q = self.quick_search.trim().to_lowercase();
+        let has_quick = !q.is_empty() || self.quick_filter != 0;
+        if self.filter.kind == TaskFilter::All && !has_quick {
             let hidden = self.doc.hidden_rows(&parents);
             return order.into_iter().filter(|&i| !hidden[i] && (self.show_summary_tasks || !self.doc.tasks[i].is_summary)).collect();
         }
+        let status = self.status_instant().date();
+        let quick_matches = |i: usize| -> bool {
+            let t = &self.doc.tasks[i];
+            if !q.is_empty() && !t.name.to_lowercase().contains(&q) && !t.notes.to_lowercase().contains(&q) && !self.doc.resource_names(t).to_lowercase().contains(&q) {
+                return false;
+            }
+            match self.quick_filter {
+                1 => t.critical && !t.is_summary,
+                2 => !t.is_summary && t.percent_complete < 100 && t.finish < status,
+                3 => !t.is_summary && t.percent_complete < 100,
+                4 => t.is_milestone(),
+                _ => true,
+            }
+        };
         // MPP: the tasks the filter selects (with their summaries when Show Related Summary
         // Rows is on); a collapsed summary still hides its subtasks
         let mut keep = vec![false; n];
         for i in 0..n {
-            if self.task_matches(i, &self.filter) {
+            let base_ok = self.filter.kind == TaskFilter::All || self.task_matches(i, &self.filter);
+            if base_ok && (!has_quick || quick_matches(i)) {
                 keep[i] = true;
-                if self.related_summary {
+                if self.related_summary || has_quick {
                     let mut a = parents[i];
                     while let Some(p) = a {
                         if keep[p] {
@@ -4242,6 +4267,8 @@ impl App {
         let mut rows = self.visible_rows();
         if !rows.contains(&idx) {
             self.filter = FilterSpec::default();
+            self.quick_search.clear();
+            self.quick_filter = 0;
             rows = self.visible_rows();
         }
         let Some(row) = rows.iter().position(|&i| i == idx) else { return };
@@ -4618,6 +4645,52 @@ impl App {
                 Err(e) => self.show_error(e),
             }
         }
+    }
+
+    /// Export a single-file interactive HTML Executive Dashboard (for sharing via LINE / Email).
+    pub fn cmd_export_html_dashboard(&mut self) {
+        self.commit_edit();
+        let stem = self.path.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Project1".into());
+        if let Some(p) = rfd::FileDialog::new()
+            .set_title("Export HTML Dashboard")
+            .set_file_name(format!("{stem}-dashboard.html"))
+            .add_filter("HTML Dashboard (*.html)", &["html"])
+            .save_file()
+        {
+            match crate::dashboard::write_html(&p, self) {
+                Ok(()) => {
+                    self.status = crate::i18n::trf("Exported {}", &[&p.display().to_string()]);
+                    let _ = std::process::Command::new("explorer").arg(&p).spawn();
+                }
+                Err(e) => self.show_error(e),
+            }
+        }
+    }
+
+    /// Live counts for the status-bar Alert Center: (late, deadlines_soon, ready_to_bill, high_risks, overallocated).
+    pub fn alert_counts(&self) -> (usize, usize, usize, usize, usize) {
+        let status = self.status_instant().date();
+        let soon = status + chrono::Duration::days(7);
+        let mut late = 0;
+        let mut dl_soon = 0;
+        for t in &self.doc.tasks {
+            if t.is_summary || !t.active || t.percent_complete >= 100 {
+                continue;
+            }
+            if t.finish < status {
+                late += 1;
+            }
+            if let Some(dl) = t.deadline {
+                if dl <= soon || t.finish > dl {
+                    dl_soon += 1;
+                }
+            }
+        }
+        let pay = crate::payments::schedule(&self.doc, status);
+        let ready = pay.rows.iter().filter(|r| r.status == crate::payments::Status::Due).count();
+        let high_risks = self.doc.risks.iter().filter(|r| r.status == crate::model::RiskStatus::Open && r.score() >= 15).count();
+        let over_res = self.doc.resources.iter().filter(|r| r.overallocated).count();
+        (late, dl_soon, ready, high_risks, over_res)
     }
 
     /// Write an export (PDF, Excel, CSV or XML) without changing the open document's path.

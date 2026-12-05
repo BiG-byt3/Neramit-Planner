@@ -52,6 +52,8 @@ mod undo;
 mod recovery;
 mod health;
 mod templates;
+mod risks;
+mod dashboard;
 mod util;
 
 use crate::i18n::{tr, trf};
@@ -376,6 +378,11 @@ pub fn app_frame(this: &mut App, root_ui: &mut egui::Ui) {
                     external_change_bar(this, ui);
                 });
             }
+            if this.show_quick_bar && matches!(this.view, View::Gantt | View::TrackingGantt | View::TaskSheet) {
+                egui::Panel::top("quick_filter").exact_size(28.0).frame(egui::Frame::NONE).show(root, |ui| {
+                    quick_filter_bar(this, ui);
+                });
+            }
             egui::CentralPanel::default().frame(egui::Frame::NONE).show(root, |ui| {
                 windows_view(this, ui, &mut cmds);
             });
@@ -433,6 +440,35 @@ fn external_change_bar(this: &mut App, ui: &mut egui::Ui) {
     }
     if ui.button(tr("Ignore")).clicked() {
         this.external_change_dismissed = this.external_change.take();
+    }
+}
+
+/// Real-time Quick Filter Bar above Gantt / Task Sheet.
+fn quick_filter_bar(this: &mut App, ui: &mut egui::Ui) {
+    let r = ui.max_rect();
+    ui.painter().rect_filled(r, 0.0, theme::surface());
+    ui.painter().hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, if theme::is_dark() { Color32::from_rgb(0x38, 0x40, 0x4A) } else { theme::RIBBON_BORDER }));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink2(Vec2::new(8.0, 2.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
+    let ui = &mut child;
+    ui.label(egui::RichText::new(tr("Quick Filter:")).small().color(theme::text_dim()));
+    ui.add(egui::TextEdit::singleline(&mut this.quick_search).hint_text(tr("Search tasks...")).desired_width(180.0));
+    if !this.quick_search.is_empty() && ui.small_button("×").clicked() {
+        this.quick_search.clear();
+    }
+    ui.add_space(4.0);
+    for (k, lbl) in [(0u8, "All"), (1, "Critical"), (2, "Late"), (3, "Incomplete"), (4, "Milestones")] {
+        if ui.selectable_label(this.quick_filter == k, tr(lbl)).clicked() {
+            this.quick_filter = k;
+        }
+    }
+    if !this.quick_search.is_empty() || this.quick_filter != 0 {
+        ui.add_space(6.0);
+        let vis = this.visible_rows().len();
+        ui.label(egui::RichText::new(trf("{} shown", &[&vis.to_string()])).small().color(theme::accent()));
+        if ui.small_button(tr("Clear")).clicked() {
+            this.quick_search.clear();
+            this.quick_filter = 0;
+        }
     }
 }
 
@@ -759,6 +795,33 @@ fn status_bar(app: &mut App, ui: &mut egui::Ui, cmds: &mut Vec<Cmd>) {
     p.text(Pos2::new(x + 22.0, r.center().y), Align2::LEFT_CENTER, mode, font.clone(), theme::TEXT);
     if mresp.clicked() {
         app.doc.new_tasks_auto = !app.doc.new_tasks_auto;
+    }
+
+    // Alert Center badge (late tasks, deadlines, ready-to-bill installments, high risks, overallocated)
+    let (late, dl_soon, ready, high_risks, over_res) = app.alert_counts();
+    let total_alerts = late + dl_soon + ready + high_risks + over_res;
+    let ax = x + 238.0;
+    let alert_lbl = if total_alerts > 0 {
+        trf("⚠ {} Alerts", &[&total_alerts.to_string()])
+    } else {
+        tr("✓ No Alerts").to_string()
+    };
+    let alert_col = if late + high_risks > 0 {
+        Color32::from_rgb(0xC4, 0x31, 0x4B)
+    } else if total_alerts > 0 {
+        Color32::from_rgb(0xC9, 0x7A, 0x00)
+    } else {
+        theme::accent()
+    };
+    let ag = p.layout_no_wrap(alert_lbl, font.clone(), alert_col);
+    let ar = Rect::from_min_size(Pos2::new(ax, r.top() + 1.0), Vec2::new(ag.size().x + 14.0, r.height() - 2.0));
+    let aresp = ui.interact(ar, ui.scope_id().with("alert_center"), Sense::click()).on_hover_text(tr("Open Alert Center"));
+    if aresp.hovered() {
+        p.rect_filled(ar, 3.0, theme::HOVER_BG);
+    }
+    p.galley(Pos2::new(ar.left() + 7.0, r.center().y - ag.size().y / 2.0), ag, alert_col);
+    if aresp.clicked() {
+        app.dialog = Some(dialogs::Dialog::Alerts);
     }
 
     status_right(app, ui, r, cmds, font);

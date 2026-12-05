@@ -1308,6 +1308,69 @@ pub struct Project {
     /// Project > Payment Schedule (งวดงาน / งวดเงิน)
     #[serde(default, skip_serializing_if = "PaymentPlan::is_empty")]
     pub payments: PaymentPlan,
+    /// Project > Risk Register & Issue Log
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub risks: Vec<RiskItem>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum RiskStatus {
+    #[default]
+    Open,
+    Mitigated,
+    Closed,
+}
+
+impl RiskStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+            RiskStatus::Open => "Open",
+            RiskStatus::Mitigated => "Mitigated",
+            RiskStatus::Closed => "Closed",
+        }
+    }
+}
+
+/// One entry in the project's Risk Register & Issue Log.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct RiskItem {
+    pub id: u32,
+    pub title: String,
+    #[serde(default)]
+    pub category: String,
+    /// 1 (Very Low) ..= 5 (Very High)
+    #[serde(default = "default_risk_rating")]
+    pub probability: u8,
+    /// 1 (Very Low) ..= 5 (Very High)
+    #[serde(default = "default_risk_rating")]
+    pub impact: u8,
+    #[serde(default)]
+    pub owner: String,
+    #[serde(default)]
+    pub mitigation: String,
+    #[serde(default)]
+    pub status: RiskStatus,
+    /// Optional linked task UID
+    #[serde(default)]
+    pub task_uid: Option<u32>,
+}
+
+fn default_risk_rating() -> u8 {
+    3
+}
+
+impl RiskItem {
+    pub fn score(&self) -> u8 {
+        self.probability.clamp(1, 5) * self.impact.clamp(1, 5)
+    }
+
+    pub fn level(&self) -> &'static str {
+        match self.score() {
+            15..=25 => "High",
+            6..=14 => "Medium",
+            _ => "Low",
+        }
+    }
 }
 
 /// One installment of the contract (งวดงาน): paid when its task (usually a milestone) is done.
@@ -1656,6 +1719,7 @@ impl Project {
             resource_pool: None,
             drawings: Vec::new(),
             payments: PaymentPlan::default(),
+            risks: Vec::new(),
         }
     }
 
