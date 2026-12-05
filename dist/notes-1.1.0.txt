@@ -10,7 +10,17 @@ Neramit Planner 1.1.0 - for Thai users
 - Cost reports show the total in Thai words (baht text)
 - Import BOQ (Project tab): a bill of quantities in Excel or CSV becomes the task outline with amounts as fixed cost; Thai headers (ปร.4, two-row headers) are found automatically and can be changed
 - Payment Schedule (Project tab, Report > Costs): installments tied to milestones, advance payment and retention, status, net amounts and money in against cost out; saved in .neramit, .mpp and .xml
-- MCP: import_boq, payment_schedule and set_payment_schedule
+- Auto-Save / Crash Recovery & External File Change Watcher: automatic background recovery copies (configurable in Options > Advanced) with crash recovery dialog on startup, plus reload banner when a file changes on disk
+- Enhanced Excel Export (.xlsx): Cost & Baseline columns in Tasks, plus dedicated S-Curve, Payment Schedule, Cash Flow Forecast, Lookahead Schedule, Cost by Resource Group, and Risk Register worksheets
+- Vector Report PDF Export: export S-Curve, Payment Schedule, Earned Value, Cash Flow, Cost Overview, Schedule Health Check, Lookahead, Weekly Progress, Risk Register, and Cost by Resource Group as vector PDFs with charts & tables
+- Interactive Executive HTML Dashboard Export: single-file offline .html report (mobile-ready for LINE / Email) with SVG S-Curve & Cash Flow charts, KPIs, payments, lookahead, risks, and live searchable/filterable task table
+- Interactive Reports & Earned Value Fix: fixed time-phased EV/AC curves, added hover tooltips on all report charts, and click-to-jump-to-task on report tables
+- Schedule Health Check (DCMA-style 0-100 audit), Lookahead Schedule (1-6 weeks), Weekly Site Progress Report, Cost by Resource Group, and Risk Register & Issue Log
+- Productivity Tools: Quick Filter Bar above Gantt/Task Sheet, Find & Replace (Ctrl+H), Command Palette (Ctrl+K), Bulk Edit Selected Tasks, What-If Delay Impact Simulator, and status-bar Alert Center
+- Gantt Chart UX: Today & Status Date header badges, enriched hover tooltips (Baseline, Slack, Cost, Resources), and Ctrl+Scroll cursor-anchored zoom
+- 4 Ready-to-Use Thai Construction Templates in File > New (2-Story House, 4-Story Office Building, Interior Fit-Out, Road & Infrastructure)
+- Full Dark Mode across dialogs, Gantt, Grid, Reports, Ribbon, Status Bar, Timeline, Board, Calendar, Network Diagram, and Backstage (Options > General / Display or Ctrl+K)
+- MCP: import_boq, payment_schedule, set_payment_schedule, s_curve_report, earned_value_report, cash_flow_report, schedule_health, lookahead_schedule, what_if_delay, list_risks, add_risk, export_xlsx, export_pdf, and export_html_dashboard
 
 ---
 Neramit Planner 1.1.0 - สำหรับผู้ใช้ไทย
@@ -25,4 +35,14 @@ Neramit Planner 1.1.0 - สำหรับผู้ใช้ไทย
 - รายงานต้นทุนแสดงยอดเงินเป็นตัวหนังสือ (บาทถ้วน)
 - นำเข้า BOQ (แท็บโครงการ): บัญชีปริมาณงาน Excel หรือ CSV เป็นโครงร่างงาน พร้อมจำนวนเงินเป็นต้นทุน หาหัวตารางไทย (ปร.4 หัวตาราง 2 แถว) ให้เองและแก้ได้
 - งวดงาน/งวดเงิน (แท็บโครงการ และรายงาน > ต้นทุน): งวดผูกกับเหตุการณ์สำคัญ เงินล่วงหน้า เงินประกันผลงาน สถานะ ยอดสุทธิ และเงินรับเทียบต้นทุน บันทึกใน .neramit .mpp และ .xml
-- MCP: import_boq, payment_schedule และ set_payment_schedule
+- บันทึกสำรองอัตโนมัติ (Auto-Save / Crash Recovery) และตรวจจับไฟล์ถูกแก้ไขจากภายนอก (External File Change Watcher) ตั้งค่ารอบเวลาได้ใน Options > Advanced
+- อัปเกรดการส่งออก Excel (.xlsx): เพิ่มคอลัมน์ต้นทุนและ Baseline ในชีต Tasks พร้อมชีต S-Curve, งวดงาน/งวดเงิน, Cash Flow Forecast, Lookahead Schedule, ต้นทุนแยกตามกลุ่มทรัพยากร และทะเบียนความเสี่ยง
+- ส่งออกรายงานเป็น Vector PDF พร้อมกราฟและตาราง: รองรับ S-Curve, งวดงาน, Earned Value, Cash Flow, Cost Overview, ตรวจสอบคุณภาพแผนงาน, Lookahead, รายงานประจำสัปดาห์, ทะเบียนความเสี่ยง และต้นทุนแยกตามกลุ่ม
+- ส่งออกแดชบอร์ดผู้บริหารเป็นไฟล์ HTML ไฟล์เดียว (Offline 100% เปิดดูในมือถือ/เว็บผ่าน LINE หรือ Email ได้ทันที) พร้อมกราฟ SVG S-Curve / Cash Flow, KPI, งวดงาน, ความเสี่ยง และตารางค้นหางาน
+- ปรับปรุงรายงานและแก้บั๊ก Earned Value: เส้นสะสม PV/EV/AC ถูกต้องตามเวลา เพิ่ม Hover Tooltip บนกราฟทุกหน้า และคลิกแถวรายงานเพื่อกระโดดไปที่งานบน Gantt ได้ทันที
+- รายงานวิเคราะห์และบริหารหน้างานชุดใหม่: ตรวจสอบคุณภาพแผนงาน (Health Score 0-100), แผนงานล่วงหน้า 1-6 สัปดาห์ (Lookahead), รายงานความคืบหน้าประจำสัปดาห์, สรุปต้นทุนแยกตามผู้รับเหมาช่วง/กลุ่มทรัพยากร และทะเบียนความเสี่ยงและปัญหาหน้างาน (Risk Register)
+- เครื่องมือเพิ่มความเร็วในการทำงาน: แถบกรองด่วน (Quick Filter Bar), ค้นหาและแทนที่ (Ctrl+H), Command Palette (Ctrl+K), แก้ไขหลายงานพร้อมกัน (Bulk Edit), จำลองผลกระทบความล่าช้า (What-If Simulator) และศูนย์แจ้งเตือน (Alert Center) บนแถบสถานะ
+- ปรับปรุง Gantt Chart: ป้ายกำกับ Today / Status บนหัวไทม์สเกล, Hover Tooltip แสดง Baseline / Slack / Cost / Resources และซูมด้วย Ctrl+Scroll ตามตำแหน่งเมาส์
+- แม่แบบแผนงานก่อสร้างไทยสำเร็จรูป 4 แบบใน File > New (บ้านพักอาศัย 2 ชั้น, อาคารสำนักงาน 4 ชั้น, งานตกแต่งภายใน, งานถนนและสาธารณูปโภค) พร้อม WBS และงวดงาน
+- รองรับโหมดมืด (Dark Mode) ครบทุกหน้าจอ (Options > General / Display หรือสลับผ่าน Ctrl+K)
+- MCP สำหรับ AI: import_boq, payment_schedule, set_payment_schedule, s_curve_report, earned_value_report, cash_flow_report, schedule_health, lookahead_schedule, what_if_delay, list_risks, add_risk, export_xlsx, export_pdf และ export_html_dashboard
