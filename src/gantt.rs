@@ -1804,7 +1804,7 @@ fn hscrollbar(app: &mut App, ui: &mut Ui, r: Rect, view_w: f32) {
 
 pub fn timeline(app: &mut App, ui: &mut Ui, rect: Rect) {
     let p = ui.painter_at(rect);
-    p.rect_filled(rect, 0.0, theme::TIMELINE_BG);
+    p.rect_filled(rect, 0.0, theme::bg());
     p.line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(1.0_f32, theme::RIBBON_BORDER));
     // vertical "TIMELINE" label
     let lbl = Rect::from_min_size(rect.min, Vec2::new(22.0, rect.height()));

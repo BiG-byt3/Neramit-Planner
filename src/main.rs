@@ -50,6 +50,8 @@ mod network;
 mod calendar;
 mod undo;
 mod recovery;
+mod health;
+mod templates;
 mod util;
 
 use crate::i18n::{tr, trf};
@@ -738,7 +740,7 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, cmds: &mut Vec<Cmd>) {
 fn status_bar(app: &mut App, ui: &mut egui::Ui, cmds: &mut Vec<Cmd>) {
     let r = ui.max_rect();
     let p = ui.painter().clone();
-    p.rect_filled(r, 0.0, if app.settings.classic_ui { theme::CLASSIC_STATUS_BG } else { theme::STATUS_BG });
+    p.rect_filled(r, 0.0, if theme::is_dark() { theme::surface() } else if app.settings.classic_ui { theme::CLASSIC_STATUS_BG } else { theme::STATUS_BG });
     p.line_segment([r.left_top(), r.right_top()], Stroke::new(1.0_f32, theme::RIBBON_BORDER));
     let font = FontId::proportional(11.5);
     let mut x = r.left() + 10.0;

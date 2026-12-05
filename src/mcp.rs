@@ -164,6 +164,9 @@ impl Server {
             "s_curve_report" => s_curve_report(&self.doc(a)?.app, a),
             "earned_value_report" => earned_value_report(&self.doc(a)?.app, a),
             "cash_flow_report" => cash_flow_report(&self.doc(a)?.app, a),
+            "schedule_health" => schedule_health_tool(&self.doc(a)?.app, a),
+            "lookahead_schedule" => lookahead_schedule_tool(&self.doc(a)?.app, a),
+            "what_if_delay" => what_if_delay_tool(&self.doc(a)?.app, a),
             "export_xlsx" => self.export_xlsx(a),
             "export_pdf" => self.export_pdf(a),
             "undo" => self.undo(a),
@@ -962,6 +965,129 @@ fn cash_flow_report(app: &App, a: &Value) -> Result<Value, String> {
     }))
 }
 
+fn schedule_health_tool(app: &App, a: &Value) -> Result<Value, String> {
+    let status = opt_date(a, "status_date")?.unwrap_or_else(|| app.doc.status_date.unwrap_or_else(|| chrono::Local::now().date_naive()));
+    let h = crate::health::audit(&app.doc, status);
+    let checks: Vec<Value> = h
+        .checks
+        .iter()
+        .map(|m| {
+            json!({
+                "name": m.name,
+                "count": m.count,
+                "total": m.total,
+                "pct": (m.pct * 10.0).round() / 10.0,
+                "target": m.target,
+                "status": m.severity.label(),
+            })
+        })
+        .collect();
+    let issues: Vec<Value> = h
+        .issues
+        .iter()
+        .map(|it| {
+            json!({
+                "task_uid": it.task_uid,
+                "task_name": it.task_name,
+                "category": it.category,
+                "severity": it.severity.label(),
+                "detail": it.detail,
+            })
+        })
+        .collect();
+    Ok(json!({
+        "status_date": status.format("%Y-%m-%d").to_string(),
+        "score": h.score,
+        "tasks_checked": h.total_leaves,
+        "checks": checks,
+        "issues": issues,
+    }))
+}
+
+fn lookahead_schedule_tool(app: &App, a: &Value) -> Result<Value, String> {
+    let status = opt_date(a, "status_date")?.unwrap_or_else(|| app.doc.status_date.unwrap_or_else(|| chrono::Local::now().date_naive()));
+    let weeks = opt_u64(a, "weeks")?.unwrap_or(2).clamp(1, 12) as u8;
+    let (horizon, list) = crate::reports::lookahead_tasks(&app.doc, status, weeks);
+    let tasks: Vec<Value> = list
+        .iter()
+        .map(|t| {
+            json!({
+                "uid": t.uid,
+                "name": t.name,
+                "start": t.start.format("%Y-%m-%d").to_string(),
+                "finish": t.finish.format("%Y-%m-%d").to_string(),
+                "duration": app.task_duration_text(t),
+                "percent_complete": t.percent_complete,
+                "critical": t.critical,
+                "resources": app.doc.resource_names(t),
+            })
+        })
+        .collect();
+    Ok(json!({
+        "status_date": status.format("%Y-%m-%d").to_string(),
+        "horizon_date": horizon.format("%Y-%m-%d").to_string(),
+        "weeks": weeks,
+        "count": tasks.len(),
+        "tasks": tasks,
+    }))
+}
+
+fn what_if_delay_tool(app: &App, a: &Value) -> Result<Value, String> {
+    let status = opt_date(a, "status_date")?.unwrap_or_else(|| app.doc.status_date.unwrap_or_else(|| chrono::Local::now().date_naive()));
+    let uid = if let Some(u) = opt_u64(a, "uid")? {
+        u as u32
+    } else if let Some(id) = opt_u64(a, "task_id")? {
+        let i = (id as usize).checked_sub(1).ok_or("task_id starts at 1")?;
+        app.doc.tasks.get(i).ok_or("task_id out of range")?.uid
+    } else {
+        return Err("Provide task_id (1-based) or uid".into());
+    };
+    let days = a.get("days").and_then(Value::as_i64).ok_or("days (integer, e.g. 7 or -3) is required")?;
+    let mode = match opt_str(a, "mode")?.unwrap_or("duration") {
+        "duration" => crate::health::WhatIfMode::ExtendDuration,
+        "start" => crate::health::WhatIfMode::DelayStart,
+        other => return Err(format!("Unknown mode '{other}'. Expected: duration, start")),
+    };
+    let res = crate::health::simulate_delay(&app.doc, uid, days, mode, status)?;
+    let affected_tasks: Vec<Value> = res
+        .affected_tasks
+        .iter()
+        .map(|t| {
+            json!({
+                "uid": t.uid,
+                "name": t.name,
+                "old_finish": t.old_finish.format("%Y-%m-%d").to_string(),
+                "new_finish": t.new_finish.format("%Y-%m-%d").to_string(),
+                "delta_days": t.delta_days,
+                "became_critical": t.became_critical,
+            })
+        })
+        .collect();
+    let affected_payments: Vec<Value> = res
+        .affected_payments
+        .iter()
+        .map(|p| {
+            json!({
+                "name": p.name,
+                "old_due": p.old_due.map(|d| d.format("%Y-%m-%d").to_string()),
+                "new_due": p.new_due.map(|d| d.format("%Y-%m-%d").to_string()),
+                "delta_days": p.delta_days,
+                "net": (p.net * 100.0).round() / 100.0,
+            })
+        })
+        .collect();
+    Ok(json!({
+        "task_uid": res.task_uid,
+        "task_name": res.task_name,
+        "delta_work_days": res.delta_work_days,
+        "old_project_finish": res.old_project_finish.format("%Y-%m-%d").to_string(),
+        "new_project_finish": res.new_project_finish.format("%Y-%m-%d").to_string(),
+        "project_delta_days": res.project_delta_days,
+        "affected_tasks": affected_tasks,
+        "affected_payments": affected_payments,
+    }))
+}
+
 fn set_payment_schedule(app: &mut App, a: &Value) -> Result<Value, String> {
     let plan = &mut app.doc.payments;
     if let Some(v) = opt_f64(a, "contract_value")? {
@@ -1607,6 +1733,20 @@ fn tools() -> Vec<Value> {
             "report": { "type": "string", "enum": ["gantt", "s_curve", "payments", "earned_value", "cash_flow", "cost_overview"], "default": "gantt" },
             "overwrite": { "type": "boolean" },
         }), &["path"], false),
+        tool("schedule_health", "Schedule health check", "DCMA-inspired schedule audit (0-100 score): open ends, hard constraints, long durations, late tasks, high float, overallocated resources.", json!({
+            "status_date": { "type": "string", "description": "YYYY-MM-DD (defaults to project status date)" },
+        }), &[], true),
+        tool("lookahead_schedule", "Lookahead schedule", "Tasks active or starting within the next N weeks (default 2) for site coordination.", json!({
+            "weeks": { "type": "integer", "minimum": 1, "maximum": 12, "default": 2 },
+            "status_date": { "type": "string", "description": "YYYY-MM-DD (defaults to project status date)" },
+        }), &[], true),
+        tool("what_if_delay", "What-If delay simulator", "Non-destructively simulate delaying or accelerating a task by N working days and return impact on project finish, affected tasks, and payment milestones.", json!({
+            "task_id": { "type": "integer", "description": "1-based task row id" },
+            "uid": { "type": "integer", "description": "Task UID (alternative to task_id)" },
+            "days": { "type": "integer", "description": "Working days change (positive = delay, negative = accelerate)" },
+            "mode": { "type": "string", "enum": ["duration", "start"], "default": "duration" },
+            "status_date": { "type": "string", "description": "YYYY-MM-DD" },
+        }), &["days"], true),
     ]
 }
 
@@ -1743,6 +1883,13 @@ mod tests {
         let vp = call(&mut s, "export_pdf", json!({ "path": pdf.display().to_string(), "report": "s_curve", "overwrite": true }));
         assert_eq!(vp["report"], "s_curve");
         assert!(std::fs::read(&pdf).unwrap().starts_with(b"%PDF-1.4"));
+
+        let sh = call(&mut s, "schedule_health", json!({ "status_date": "2026-04-20" }));
+        assert!(sh["score"].as_u64().unwrap() <= 100);
+        let la = call(&mut s, "lookahead_schedule", json!({ "weeks": 4, "status_date": "2026-04-01" }));
+        assert!(la["count"].as_u64().unwrap() >= 1);
+        let wi = call(&mut s, "what_if_delay", json!({ "task_id": 2, "days": 5, "mode": "duration" }));
+        assert!(wi["project_delta_days"].as_i64().unwrap() >= 5);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

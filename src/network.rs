@@ -60,7 +60,7 @@ fn box_rect(origin: Pos2, zoom: f32, c: usize, r: usize) -> Rect {
 
 pub fn network_view(app: &mut App, ui: &mut Ui, area: Rect, cmds: &mut Vec<Cmd>) {
     let p = ui.painter_at(area);
-    p.rect_filled(area, 0.0, Color32::WHITE);
+    p.rect_filled(area, 0.0, theme::bg());
     let zoom = app.nd_zoom.clamp(0.3, 2.0);
     let boxes = layout(app);
     let cols = boxes.iter().map(|b| b.1).max().map(|c| c + 1).unwrap_or(1);

@@ -894,6 +894,8 @@ pub struct App {
     pub autosave_sig: Option<(Option<u64>, usize, usize)>,
     /// a recovery copy is being written in the background
     pub autosave_busy: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Lookahead schedule report horizon in weeks (1..=12, default 2)
+    pub lookahead_weeks: u8,
 }
 
 impl App {
@@ -1038,6 +1040,7 @@ impl App {
             last_autosave: std::time::Instant::now(),
             autosave_sig: None,
             autosave_busy: Default::default(),
+            lookahead_weeks: 2,
         };
         match open {
             Some(p) => app.open_path(p),
@@ -4762,6 +4765,23 @@ impl App {
                     self.path = None;
                     self.dirty = true;
                     self.backstage = None;
+                }
+            }
+            id if id >= 10 => {
+                let start = chrono::Local::now().date_naive();
+                if let Some(proj) = crate::templates::build_template(id, start, crate::i18n::is_thai()) {
+                    self.clear_recovery();
+                    self.doc = proj;
+                    self.path = None;
+                    self.mpp_source = None;
+                    self.undo.clear();
+                    self.redo.clear();
+                    self.recalc();
+                    self.reset_view();
+                    self.note_disk_state();
+                    self.dirty = true;
+                    self.scroll_x = (((self.doc.start - self.gantt_origin()).num_days() as f32) - 2.0).max(0.0) * self.px_per_day;
+                    self.status = crate::i18n::trf("Created from template: {}", &[&self.doc.title]);
                 }
             }
             _ => {

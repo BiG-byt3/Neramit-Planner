@@ -59,7 +59,7 @@ pub fn week_bars(app: &App, week: NaiveDate) -> Vec<(usize, usize, usize, usize)
 
 pub fn calendar_view(app: &mut App, ui: &mut Ui, area: Rect, cmds: &mut Vec<Cmd>) {
     let p = ui.painter_at(area);
-    p.rect_filled(area, 0.0, Color32::WHITE);
+    p.rect_filled(area, 0.0, theme::bg());
     let month = app.cal_month.with_day(1).unwrap_or(app.cal_month);
     let wso = app.doc.options.week_starts_on.min(6);
     let start = grid_start(month, wso);
@@ -69,7 +69,7 @@ pub fn calendar_view(app: &mut App, ui: &mut Ui, area: Rect, cmds: &mut Vec<Cmd>
     };
     // title with the month and the arrows
     let title = Rect::from_min_size(area.min, Vec2::new(area.width(), TITLE_H));
-    p.rect_filled(title, 0.0, theme::HEADER_BG);
+    p.rect_filled(title, 0.0, theme::header_bg());
     let label = format!("{} {}", crate::thai::shape(&app.loc.month_long[month.month0() as usize]), app.loc.year(month));
     p.text(title.center(), Align2::CENTER_CENTER, label, theme::bold(15.0), theme::TEXT);
     let arrow = |x: f32| Rect::from_center_size(Pos2::new(x, title.center().y), Vec2::new(26.0, 24.0));

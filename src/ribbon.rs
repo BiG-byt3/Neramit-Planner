@@ -925,7 +925,7 @@ pub fn tab_row(app: &mut App, ui: &mut Ui) {
     if classic {
         theme::vgradient(&p, rect, theme::HEADER_MID, theme::HEADER_BOTTOM);
     } else {
-        p.rect_filled(rect, 0.0, theme::TAB_ROW);
+        p.rect_filled(rect, 0.0, theme::tab_row_bg());
     }
     let font = FontId::proportional(12.5);
     let mut x = rect.left() + 8.0;
@@ -2041,7 +2041,11 @@ pub fn ribbon_body(app: &mut App, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
     let rect = ui.max_rect();
     let classic = app.settings.classic_ui;
     let panel;
-    if classic {
+    if theme::is_dark() {
+        ui.painter().rect_filled(rect, 0.0, theme::surface());
+        ui.painter().line_segment([rect.left_bottom() - Vec2::new(0.0, 1.0), rect.right_bottom() - Vec2::new(0.0, 1.0)], Stroke::new(1.0_f32, Color32::from_rgb(0x38, 0x40, 0x4A)));
+        panel = Rect::from_min_max(rect.min, egui::pos2(rect.right(), rect.bottom() - 1.0));
+    } else if classic {
         theme::vgradient(ui.painter(), rect, theme::CLASSIC_RIBBON_BG, theme::CLASSIC_RIBBON_BOTTOM);
         ui.painter().line_segment([rect.left_bottom() - Vec2::new(0.0, 1.0), rect.right_bottom() - Vec2::new(0.0, 1.0)], Stroke::new(1.0_f32, theme::CLASSIC_RIBBON_EDGE));
         panel = Rect::from_min_max(rect.min, egui::pos2(rect.right(), rect.bottom() - 1.0));
@@ -2543,7 +2547,7 @@ fn home_page(app: &mut App, ui: &mut Ui, content: Rect, cmds: &mut Vec<Cmd>, tit
 pub fn backstage(app: &mut App, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
     let rect = ui.max_rect();
     let p = ui.painter().clone();
-    p.rect_filled(rect, 0.0, theme::CONTENT_BG);
+    p.rect_filled(rect, 0.0, if theme::is_dark() { theme::bg() } else { theme::CONTENT_BG });
     let cur = app.backstage.unwrap_or(Backstage::Home);
     let start_screen = app.path.is_none() && app.doc.tasks.is_empty() && !app.dirty;
 
@@ -2684,6 +2688,11 @@ pub fn backstage(app: &mut App, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
             let cards = [(0u8, "Blank Project"), (1, "Construction Project"), (2, "New from existing project"), (3, "Open .mpp / XML file")];
             for (k, (which, label)) in cards.iter().enumerate() {
                 template_card(ui, origin + Vec2::new(k as f32 * 196.0, 0.0), *which, label, k == 0, cmds);
+            }
+            let row2_y = origin.y + 178.0;
+            ui.painter().text(egui::pos2(origin.x, row2_y), Align2::LEFT_TOP, tr("Thai Construction Templates"), theme::bold(14.0), theme::text_color());
+            for (k, spec) in crate::templates::TEMPLATES.iter().enumerate() {
+                template_card(ui, egui::pos2(origin.x + k as f32 * 196.0, row2_y + 24.0), spec.id, spec.name, false, cmds);
             }
         }
         Backstage::Open => {

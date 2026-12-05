@@ -602,6 +602,57 @@ fn xlsx(path: &Path, d: &ExportData) -> Result<(), rust_xlsxwriter::XlsxError> {
         ws.set_landscape();
     }
 
+    // ---------------- Lookahead Schedule (next 2 weeks from status date)
+    {
+        let horizon = d.status_date + chrono::Duration::days(14);
+        let la: Vec<&ExportRow> = d
+            .rows
+            .iter()
+            .filter(|r| !r.summary && r.active && r.percent < 100 && r.start <= horizon && r.finish >= d.status_date - chrono::Duration::days(7))
+            .collect();
+        if !la.is_empty() {
+            let ws = wb.add_worksheet();
+            ws.set_name(excel_sheet_name(tr_raw("Lookahead Schedule")))?;
+            let datef = base.clone().set_num_format(&date_fmt).set_align(FormatAlign::Center);
+            let pctf = base.clone().set_num_format("0%").set_align(FormatAlign::Right);
+            let cols: [(&str, f64); 8] = [
+                ("ID", 6.0),
+                ("Task Name", 36.0),
+                ("Status", 14.0),
+                ("Start", 13.0),
+                ("Finish", 13.0),
+                ("Duration", 12.0),
+                ("% Complete", 12.0),
+                ("Resources", 24.0),
+            ];
+            for (c, (name, w)) in cols.iter().enumerate() {
+                ws.set_column_width(c as u16, *w)?;
+                ws.write_string_with_format(0, c as u16, tr_raw(name), &header)?;
+            }
+            ws.set_row_height(0, 22)?;
+            ws.set_freeze_panes(1, 0)?;
+            for (k, r) in la.iter().enumerate() {
+                let row = (k + 1) as u32;
+                let st = if r.finish < d.status_date {
+                    tr_raw("Late")
+                } else if r.start <= d.status_date {
+                    tr_raw("In Progress")
+                } else {
+                    tr_raw("Starting Soon")
+                };
+                ws.write_number_with_format(row, 0, r.id as f64, &base)?;
+                ws.write_string_with_format(row, 1, &r.name, &base)?;
+                ws.write_string_with_format(row, 2, st, &base)?;
+                ws.write_datetime_with_format(row, 3, to_xl(r.start)?, &datef)?;
+                ws.write_datetime_with_format(row, 4, to_xl(r.finish)?, &datef)?;
+                ws.write_string_with_format(row, 5, &r.duration, &base)?;
+                ws.write_number_with_format(row, 6, r.percent as f64 / 100.0, &pctf)?;
+                ws.write_string_with_format(row, 7, &r.resources, &base)?;
+            }
+            ws.set_landscape();
+        }
+    }
+
     // ---------------- Project summary
     {
         let ws = wb.add_worksheet();
@@ -1995,6 +2046,76 @@ pub fn report_pdf_bytes(app: &App, kind: crate::reports::ReportKind) -> Vec<u8> 
                 vec![t.name.clone(), format!("{}%", t.percent_complete), money(t.cost), money(t.actual_cost), money(bc), money(t.cost - bc)]
             }).collect();
             pdf.table(&[tr_raw("Task Name"), tr_raw("% Complete"), tr_raw("Cost"), tr_raw("Actual Cost"), tr_raw("Baseline Cost"), tr_raw("Cost Variance")], &[2.8, 0.8, 1.1, 1.1, 1.1, 1.1], &[0, 2, 2, 2, 2, 2], &rows);
+        }
+        ReportKind::ScheduleHealth => {
+            let h = crate::health::audit(doc, status);
+            let fails = h.checks.iter().filter(|c| c.severity == crate::health::Severity::Fail).count();
+            let warns = h.checks.iter().filter(|c| c.severity == crate::health::Severity::Warn).count();
+            pdf.kpis(&[
+                (format!("{}/100", h.score), tr_raw("Health Score").into()),
+                (h.total_leaves.to_string(), tr_raw("Tasks checked").into()),
+                (fails.to_string(), tr_raw("Failed checks").into()),
+                (warns.to_string(), tr_raw("Warnings").into()),
+                (h.issues.len().to_string(), tr_raw("Issues found").into()),
+            ]);
+            pdf.heading(tr_raw("Audit Metrics"));
+            let mrows: Vec<Vec<String>> = h
+                .checks
+                .iter()
+                .map(|m| vec![tr_raw(m.name).into(), tr_raw(m.severity.label()).into(), format!("{} / {}", m.count, m.total), format!("{:.1}%", m.pct), m.target.into()])
+                .collect();
+            pdf.table(&[tr_raw("Check"), tr_raw("Status"), tr_raw("Count"), "%", tr_raw("Target")], &[2.4, 0.9, 1.0, 0.8, 1.0], &[0, 1, 2, 2, 1], &mrows);
+            if !h.issues.is_empty() {
+                pdf.heading(tr_raw("Issues to Review"));
+                let irows: Vec<Vec<String>> = h
+                    .issues
+                    .iter()
+                    .map(|it| vec![it.task_name.clone(), tr_raw(it.category).into(), tr_raw(it.severity.label()).into(), it.detail.clone()])
+                    .collect();
+                pdf.table(&[tr_raw("Task / Resource"), tr_raw("Category"), tr_raw("Severity"), tr_raw("Detail")], &[2.4, 1.5, 0.8, 2.3], &[0, 0, 1, 0], &irows);
+            }
+        }
+        ReportKind::Lookahead => {
+            let (horizon, list) = crate::reports::lookahead_tasks(doc, status, app.lookahead_weeks);
+            let in_prog = list.iter().filter(|t| t.percent_complete > 0 || t.start <= status).count();
+            let starting = list.iter().filter(|t| t.start > status).count();
+            let crit = list.iter().filter(|t| t.critical).count();
+            pdf.kpis(&[
+                (list.len().to_string(), tr_raw("Tasks in window").into()),
+                (in_prog.to_string(), tr_raw("Active / In Progress").into()),
+                (starting.to_string(), tr_raw("Starting Soon").into()),
+                (crit.to_string(), tr_raw("Critical").into()),
+            ]);
+            pdf.note(&trf("Window: {} to {}", &[&app.fmt_date(status), &app.fmt_date(horizon)]));
+            pdf.heading(tr_raw("Lookahead Tasks"));
+            let rows: Vec<Vec<String>> = list
+                .iter()
+                .map(|t| {
+                    let st = if t.finish < status {
+                        tr_raw("Late")
+                    } else if t.start <= status {
+                        tr_raw("In Progress")
+                    } else {
+                        tr_raw("Starting Soon")
+                    };
+                    vec![
+                        t.name.clone(),
+                        st.into(),
+                        app.fmt_date(t.start),
+                        app.fmt_finish(t.finish),
+                        app.task_duration_text(t),
+                        format!("{}%", t.percent_complete),
+                        if t.critical { tr_raw("Yes").into() } else { String::new() },
+                        doc.resource_names(t),
+                    ]
+                })
+                .collect();
+            pdf.table(
+                &[tr_raw("Name"), tr_raw("Status"), tr_raw("Start"), tr_raw("Finish"), tr_raw("Duration"), tr_raw("% Complete"), tr_raw("Critical"), tr_raw("Resources")],
+                &[2.5, 1.0, 0.9, 0.9, 0.8, 0.7, 0.6, 1.6],
+                &[0, 1, 1, 1, 2, 2, 1, 0],
+                &rows,
+            );
         }
         _ => {
             let lv: Vec<&crate::model::Task> = doc.tasks.iter().filter(|t| !t.is_summary && t.active).collect();

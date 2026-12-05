@@ -38,6 +38,10 @@ pub enum ReportKind {
     SCurve,
     /// installments of the contract (Costs)
     Payments,
+    /// DCMA-style schedule quality audit (Dashboards)
+    ScheduleHealth,
+    /// 2-4 week site lookahead schedule (In Progress)
+    Lookahead,
 }
 
 impl ReportKind {
@@ -65,16 +69,18 @@ impl ReportKind {
             ReportKind::Comparison => "Comparison Report",
             ReportKind::SCurve => "S-Curve",
             ReportKind::Payments => "Payment Schedule",
+            ReportKind::ScheduleHealth => "Schedule Health Check",
+            ReportKind::Lookahead => "Lookahead Schedule",
         }
     }
 
     /// The Report tab menus: Dashboards, Resources, Costs, In Progress.
     pub fn menu(key: &str) -> &'static [ReportKind] {
         match key {
-            "rep_dash" => &[ReportKind::Burndown, ReportKind::CostOverview, ReportKind::ProjectOverview, ReportKind::UpcomingTasks, ReportKind::WorkOverview],
+            "rep_dash" => &[ReportKind::Burndown, ReportKind::CostOverview, ReportKind::ProjectOverview, ReportKind::ScheduleHealth, ReportKind::UpcomingTasks, ReportKind::WorkOverview],
             "rep_res" => &[ReportKind::OverallocatedResources, ReportKind::ResourceOverview],
             "rep_cost" => &[ReportKind::CashFlow, ReportKind::CostOverruns, ReportKind::EarnedValue, ReportKind::Payments, ReportKind::ResourceCostOverview, ReportKind::TaskCostOverview],
-            "rep_prog" => &[ReportKind::CriticalTasks, ReportKind::LateTasks, ReportKind::MilestoneReport, ReportKind::SCurve, ReportKind::SlippingTasks],
+            "rep_prog" => &[ReportKind::CriticalTasks, ReportKind::LateTasks, ReportKind::Lookahead, ReportKind::MilestoneReport, ReportKind::SCurve, ReportKind::SlippingTasks],
             _ => &[],
         }
     }
@@ -158,6 +164,8 @@ pub fn report_view(app: &mut App, ui: &mut Ui, area: Rect) {
             }
             ReportKind::SCurve => s_curve(app, ui),
             ReportKind::Payments => payment_schedule(app, ui),
+            ReportKind::ScheduleHealth => schedule_health(app, ui),
+            ReportKind::Lookahead => lookahead_schedule(app, ui),
         };
         ui.add_space(30.0);
     });
@@ -1272,6 +1280,136 @@ fn copy_button(ui: &mut Ui, id: &str, headers: &[&str], rows: &[Vec<String>]) {
         }
         ui.ctx().copy_text(out);
     }
+}
+
+// ================================================================ Schedule Health Check
+
+fn schedule_health(app: &App, ui: &mut Ui) -> Option<u32> {
+    let status = app.status_instant().date();
+    let h = crate::health::audit(&app.doc, status);
+    let score_col = if h.score >= 80 {
+        theme::accent()
+    } else if h.score >= 60 {
+        ORANGE
+    } else {
+        Color32::from_rgb(0xC4, 0x31, 0x4B)
+    };
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            ui.set_min_width(150.0);
+            ui.label(RichText::new(format!("{}/100", h.score)).size(28.0).strong().color(score_col));
+            ui.label(RichText::new(tr("Health Score")).color(theme::text_dim()));
+        });
+        ui.add_space(12.0);
+        let fails = h.checks.iter().filter(|c| c.severity == crate::health::Severity::Fail).count();
+        let warns = h.checks.iter().filter(|c| c.severity == crate::health::Severity::Warn).count();
+        kpis(
+            ui,
+            &[
+                (h.total_leaves.to_string(), "Tasks checked"),
+                (fails.to_string(), "Failed checks"),
+                (warns.to_string(), "Warnings"),
+                (h.issues.len().to_string(), "Issues found"),
+            ],
+        );
+    });
+
+    heading(ui, "Audit Metrics");
+    let mrows: Vec<Vec<String>> = h
+        .checks
+        .iter()
+        .map(|m| {
+            vec![
+                tr(m.name).to_string(),
+                tr(m.severity.label()).to_string(),
+                format!("{} / {}", m.count, m.total),
+                format!("{:.1}%", m.pct),
+                m.target.to_string(),
+            ]
+        })
+        .collect();
+    let mheaders = ["Check", "Status", "Count", "%", "Target"];
+    copy_button(ui, "sh_copy_m", &mheaders, &mrows);
+    table(ui, "sh_m", &mheaders, &mrows);
+
+    heading(ui, "Issues to Review");
+    let irows: Vec<Vec<String>> = h
+        .issues
+        .iter()
+        .map(|it| vec![it.task_name.clone(), tr(it.category).to_string(), tr(it.severity.label()).to_string(), it.detail.clone()])
+        .collect();
+    let uids: Vec<Option<u32>> = h.issues.iter().map(|it| it.task_uid).collect();
+    let iheaders = ["Task / Resource", "Category", "Severity", "Detail"];
+    copy_button(ui, "sh_copy_i", &iheaders, &irows);
+    task_table(ui, "sh_i", &iheaders, &irows, &uids)
+}
+
+// ================================================================ Lookahead Schedule
+
+pub fn lookahead_tasks<'a>(doc: &'a crate::model::Project, status: NaiveDate, weeks: u8) -> (NaiveDate, Vec<&'a Task>) {
+    let horizon = status + chrono::Duration::days(weeks.clamp(1, 12) as i64 * 7);
+    let mut list: Vec<&Task> = doc
+        .tasks
+        .iter()
+        .filter(|t| !t.is_summary && t.active && t.external.is_none() && t.percent_complete < 100 && t.start <= horizon && t.finish >= status - chrono::Duration::days(7))
+        .collect();
+    list.sort_by_key(|t| (t.start, t.finish, t.uid));
+    (horizon, list)
+}
+
+fn lookahead_schedule(app: &mut App, ui: &mut Ui) -> Option<u32> {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(tr("Lookahead window:")).color(theme::text_dim()));
+        for w in [1u8, 2, 3, 4, 6] {
+            let lbl = crate::i18n::trf("{} weeks", &[&w.to_string()]);
+            if ui.selectable_label(app.lookahead_weeks == w, lbl).clicked() {
+                app.lookahead_weeks = w;
+            }
+        }
+    });
+    ui.add_space(6.0);
+    let status = app.status_instant().date();
+    let (horizon, list) = lookahead_tasks(&app.doc, status, app.lookahead_weeks);
+    let in_prog = list.iter().filter(|t| t.percent_complete > 0 || t.start <= status).count();
+    let starting = list.iter().filter(|t| t.start > status).count();
+    let crit = list.iter().filter(|t| t.critical).count();
+    kpis(
+        ui,
+        &[
+            (list.len().to_string(), "Tasks in window"),
+            (in_prog.to_string(), "Active / In Progress"),
+            (starting.to_string(), "Starting Soon"),
+            (crit.to_string(), "Critical"),
+        ],
+    );
+    note(ui, &crate::i18n::trf("Window: {} to {}", &[&app.fmt_date(status), &app.fmt_date(horizon)]));
+    heading(ui, "Lookahead Tasks");
+    let rows: Vec<Vec<String>> = list
+        .iter()
+        .map(|t| {
+            let st = if t.finish < status {
+                tr("Late")
+            } else if t.start <= status {
+                tr("In Progress")
+            } else {
+                tr("Starting Soon")
+            };
+            vec![
+                t.name.clone(),
+                st.to_string(),
+                app.fmt_date(t.start),
+                app.fmt_finish(t.finish),
+                app.task_duration_text(t),
+                format!("{}%", t.percent_complete),
+                if t.critical { tr("Yes").to_string() } else { String::new() },
+                app.doc.resource_names(t),
+            ]
+        })
+        .collect();
+    let uids: Vec<Option<u32>> = list.iter().map(|t| Some(t.uid)).collect();
+    let headers = ["Name", "Status", "Start", "Finish", "Duration", "% Complete", "Critical", "Resources"];
+    copy_button(ui, "la_copy", &headers, &rows);
+    task_table(ui, "la_t", &headers, &rows, &uids)
 }
 
 #[cfg(test)]

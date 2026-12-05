@@ -27,7 +27,7 @@ const GAP: f32 = 8.0;
 
 pub fn board_view(app: &mut App, ui: &mut Ui, area: Rect, cmds: &mut Vec<Cmd>) {
     let p = ui.painter_at(area);
-    p.rect_filled(area, 0.0, Color32::from_rgb(0xF3, 0xF3, 0xF3));
+    p.rect_filled(area, 0.0, theme::surface());
     // the cards: tasks (not summaries) the filter shows, in ID order
     let filter = app.filter.clone();
     let tasks: Vec<usize> = (0..app.doc.tasks.len())
@@ -111,7 +111,7 @@ pub fn board_view(app: &mut App, ui: &mut Ui, area: Rect, cmds: &mut Vec<Cmd>) {
 
 fn draw_card(app: &App, p: &egui::Painter, r: Rect, i: usize, hot: bool) {
     let t = &app.doc.tasks[i];
-    p.rect_filled(r, 4.0, Color32::WHITE);
+    p.rect_filled(r, 4.0, theme::card_bg());
     p.rect_stroke(r, 4.0, Stroke::new(if hot { 1.5_f32 } else { 1.0_f32 }, if hot { theme::GREEN } else { Color32::from_rgb(0xD0, 0xD0, 0xD0) }), egui::StrokeKind::Inside);
     let strip = if t.percent_complete == 100 { theme::GREEN } else if t.critical { Color32::from_rgb(0xD1, 0x3B, 0x2E) } else { theme::rgb(crate::format::TASK_BLUE) };
     p.rect_filled(Rect::from_min_size(r.min, Vec2::new(4.0, r.height())), 2.0, strip);
@@ -136,7 +136,7 @@ fn draw_card(app: &App, p: &egui::Painter, r: Rect, i: usize, hot: bool) {
 /// puts the task in that sprint.
 pub fn sprint_board(app: &mut App, ui: &mut Ui, area: Rect, cmds: &mut Vec<Cmd>) {
     let p = ui.painter_at(area);
-    p.rect_filled(area, 0.0, Color32::from_rgb(0xF3, 0xF3, 0xF3));
+    p.rect_filled(area, 0.0, theme::surface());
     if app.doc.sprints.is_empty() {
         p.text(area.center(), Align2::CENTER_CENTER, tr("Add sprints with Project > Manage Sprints."), FontId::proportional(15.0), theme::TEXT_DIM);
         return;

@@ -205,12 +205,58 @@ pub fn open_update_project(app: &mut App) {
 }
 
 #[derive(Clone, Debug)]
+pub struct BulkEditState {
+    pub set_pct: bool,
+    pub pct: u8,
+    pub adj_dur: bool,
+    pub dur_delta_days: i32,
+    pub set_res: bool,
+    pub resources: String,
+    pub scale_cost: bool,
+    pub cost_pct: f64,
+    pub set_priority: bool,
+    pub priority: u16,
+    pub append_note: bool,
+    pub note: String,
+}
+
+impl Default for BulkEditState {
+    fn default() -> Self {
+        BulkEditState {
+            set_pct: false,
+            pct: 100,
+            adj_dur: false,
+            dur_delta_days: 0,
+            set_res: false,
+            resources: String::new(),
+            scale_cost: false,
+            cost_pct: 0.0,
+            set_priority: false,
+            priority: 500,
+            append_note: false,
+            note: String::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct WhatIfState {
+    pub task_uid: u32,
+    pub delta_days: i32,
+    pub mode: crate::health::WhatIfMode,
+}
+
+#[derive(Clone, Debug)]
 pub enum Dialog {
     ConfirmSave,
     /// At start: projects auto-saved by a session that closed unexpectedly
     Recovery(Vec<crate::recovery::RecoveryMeta>),
     /// Ctrl+K quick command palette (query, selected index)
     CommandPalette(String, usize),
+    /// Bulk edit selected tasks in one undo step
+    BulkEdit(BulkEditState),
+    /// Non-destructive What-If delay / acceleration impact simulator
+    WhatIf(WhatIfState),
     /// Project > Import BOQ
     Boq(crate::boq::BoqState),
     /// Project > Payment Schedule
@@ -2362,6 +2408,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 Report(ReportKind),
                 ExportReportPdf,
                 ToggleDark,
+                BulkEdit,
+                WhatIf,
             }
             let items: Vec<(&'static str, &'static str, PalAct)> = vec![
                 ("Gantt Chart", "View", PalAct::View(crate::app::View::Gantt)),
@@ -2382,7 +2430,11 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 ("Critical Tasks", "Report", PalAct::Report(ReportKind::CriticalTasks)),
                 ("Late Tasks", "Report", PalAct::Report(ReportKind::LateTasks)),
                 ("Milestone Report", "Report", PalAct::Report(ReportKind::MilestoneReport)),
+                ("Schedule Health Check", "Report", PalAct::Report(ReportKind::ScheduleHealth)),
+                ("Lookahead Schedule", "Report", PalAct::Report(ReportKind::Lookahead)),
                 ("Find and Replace", "Edit", PalAct::Cmd(Cmd::Find)),
+                ("Bulk Edit Selected Tasks", "Edit", PalAct::BulkEdit),
+                ("What-If Delay Simulator", "Project", PalAct::WhatIf),
                 ("Insert Task", "Task", PalAct::Cmd(Cmd::InsertTask)),
                 ("Insert Milestone", "Task", PalAct::Cmd(Cmd::InsertMilestone)),
                 ("Set Baseline", "Project", PalAct::Cmd(Cmd::SetBaseline)),
@@ -2393,6 +2445,10 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 ("Export Excel (.xlsx)", "Export", PalAct::Cmd(Cmd::Export("xlsx"))),
                 ("Export PDF (Gantt)", "Export", PalAct::Cmd(Cmd::Export("pdf"))),
                 ("Export Report PDF", "Export", PalAct::ExportReportPdf),
+                ("Template: 2-Story House", "New", PalAct::Cmd(Cmd::NewTemplate(10))),
+                ("Template: Office Building (4F)", "New", PalAct::Cmd(Cmd::NewTemplate(11))),
+                ("Template: Interior Fit-Out", "New", PalAct::Cmd(Cmd::NewTemplate(12))),
+                ("Template: Road & Infrastructure", "New", PalAct::Cmd(Cmd::NewTemplate(13))),
                 ("Zoom In", "View", PalAct::Cmd(Cmd::ZoomIn)),
                 ("Zoom Out", "View", PalAct::Cmd(Cmd::ZoomOut)),
                 ("Entire Project", "View", PalAct::Cmd(Cmd::EntireProject)),
@@ -2477,11 +2533,260 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         app.settings.save();
                         crate::theme::apply_theme(ctx, app.settings.dark_mode);
                     }
+                    PalAct::BulkEdit => {
+                        next = Some(Dialog::BulkEdit(BulkEditState::default()));
+                        keep = true;
+                    }
+                    PalAct::WhatIf => {
+                        let uid = app
+                            .current_task()
+                            .filter(|&i| !app.doc.tasks[i].is_summary)
+                            .map(|i| app.doc.tasks[i].uid)
+                            .or_else(|| app.doc.tasks.iter().find(|t| !t.is_summary && t.active).map(|t| t.uid))
+                            .unwrap_or(0);
+                        next = Some(Dialog::WhatIf(WhatIfState { task_uid: uid, delta_days: 7, mode: crate::health::WhatIfMode::ExtendDuration }));
+                        keep = true;
+                    }
                 }
             } else if close {
                 keep = false;
             } else {
                 next = Some(Dialog::CommandPalette(query, sel));
+            }
+        }
+        Dialog::BulkEdit(mut st) => {
+            let targets: Vec<usize> = app.selected_tasks().into_iter().filter(|&i| !app.doc.tasks[i].is_summary).collect();
+            let mut apply = false;
+            let mut close = false;
+            crate::theme::modal(egui::Id::unique("bulk_edit")).show(ctx, |ui| {
+                crate::theme::dialog_spacing(ui);
+                ui.set_width(450.0);
+                ui.label(RichText::new(tr("Bulk Edit Selected Tasks")).strong().size(14.0));
+                ui.label(RichText::new(trf("Applying to {} selected non-summary task(s)", &[&targets.len().to_string()])).color(theme::text_dim()));
+                ui.add_space(6.0);
+                egui::Grid::new("bulk_grid").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
+                    ui.checkbox(&mut st.set_pct, tr("% Complete:"));
+                    let mut p = st.pct as i32;
+                    ui.add_enabled(st.set_pct, egui::DragValue::new(&mut p).range(0..=100).suffix("%"));
+                    st.pct = p.clamp(0, 100) as u8;
+                    ui.end_row();
+
+                    ui.checkbox(&mut st.adj_dur, tr("Adjust Duration (days):"));
+                    ui.add_enabled(st.adj_dur, egui::DragValue::new(&mut st.dur_delta_days).range(-180..=365).suffix(" d"));
+                    ui.end_row();
+
+                    ui.checkbox(&mut st.set_res, tr("Set Resources:"));
+                    ui.add_enabled(st.set_res, egui::TextEdit::singleline(&mut st.resources).desired_width(220.0));
+                    ui.end_row();
+
+                    ui.checkbox(&mut st.scale_cost, tr("Adjust Fixed Cost (%):"));
+                    ui.add_enabled(st.scale_cost, egui::DragValue::new(&mut st.cost_pct).range(-99.0..=500.0).speed(1.0).suffix("%"));
+                    ui.end_row();
+
+                    ui.checkbox(&mut st.set_priority, tr("Priority:"));
+                    let mut pr = st.priority as i32;
+                    ui.add_enabled(st.set_priority, egui::DragValue::new(&mut pr).range(0..=1000));
+                    st.priority = pr.clamp(0, 1000) as u16;
+                    ui.end_row();
+
+                    ui.checkbox(&mut st.append_note, tr("Append Note:"));
+                    ui.add_enabled(st.append_note, egui::TextEdit::singleline(&mut st.note).desired_width(220.0));
+                    ui.end_row();
+                });
+                ui.add_space(10.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add(egui::Button::new(tr("Cancel")).min_size(Vec2::new(76.0, 26.0))).clicked() {
+                        close = true;
+                    }
+                    if ui.add_enabled(!targets.is_empty(), egui::Button::new(RichText::new(tr("Apply")).strong()).min_size(Vec2::new(80.0, 26.0))).clicked() {
+                        apply = true;
+                    }
+                });
+            });
+            if close || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                keep = false;
+            } else if apply {
+                keep = false;
+                if !targets.is_empty() && (st.set_pct || st.adj_dur || st.set_res || st.scale_cost || st.set_priority || st.append_note) {
+                    app.checkpoint();
+                    let mpd = app.doc.calendar.minutes_per_day().max(1);
+                    for &i in &targets {
+                        if st.set_pct {
+                            app.doc.tasks[i].percent_complete = st.pct;
+                        }
+                        if st.adj_dur && st.dur_delta_days != 0 {
+                            let t = &mut app.doc.tasks[i];
+                            let cur = t.dur_minutes(mpd);
+                            let next_m = (cur + st.dur_delta_days as i64 * mpd).max(mpd);
+                            let (u, el) = (t.dur_unit, t.dur_elapsed);
+                            t.set_duration_minutes(next_m, u, el, mpd);
+                            t.milestone = false;
+                        }
+                        if st.scale_cost && st.cost_pct.abs() > 1e-6 {
+                            let factor = (1.0 + st.cost_pct / 100.0).max(0.0);
+                            app.doc.tasks[i].fixed_cost = (app.doc.tasks[i].fixed_cost * factor * 100.0).round() / 100.0;
+                        }
+                        if st.set_priority {
+                            app.doc.tasks[i].priority = st.priority;
+                        }
+                        if st.append_note && !st.note.trim().is_empty() {
+                            if !app.doc.tasks[i].notes.is_empty() {
+                                app.doc.tasks[i].notes.push('\n');
+                            }
+                            app.doc.tasks[i].notes.push_str(st.note.trim());
+                        }
+                        if st.set_res {
+                            let _ = app.apply_cell(i, crate::app::TCol::Resources, &st.resources);
+                        }
+                    }
+                    app.recalc();
+                    app.status = trf("Updated {} task(s)", &[&targets.len().to_string()]);
+                }
+            } else {
+                next = Some(Dialog::BulkEdit(st));
+            }
+        }
+        Dialog::WhatIf(mut st) => {
+            let leaves: Vec<(u32, String)> = app
+                .doc
+                .tasks
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| !t.is_summary && t.active)
+                .map(|(k, t)| (t.uid, format!("{}. {}", k + 1, crate::thai::shape(&t.name))))
+                .collect();
+            if !leaves.iter().any(|(u, _)| *u == st.task_uid) {
+                st.task_uid = leaves.first().map(|(u, _)| *u).unwrap_or(0);
+            }
+            let status = app.status_instant().date();
+            let sim = if st.task_uid != 0 {
+                crate::health::simulate_delay(&app.doc, st.task_uid, st.delta_days as i64, st.mode, status)
+            } else {
+                Err("No active tasks to simulate.".into())
+            };
+            let mut apply = false;
+            let mut close = false;
+            let mut jump_uid: Option<u32> = None;
+            crate::theme::modal(egui::Id::unique("what_if")).show(ctx, |ui| {
+                crate::theme::dialog_spacing(ui);
+                ui.set_width(580.0);
+                ui.label(RichText::new(tr("What-If Delay Simulator")).strong().size(14.0));
+                ui.label(RichText::new(tr("Simulate schedule impact without modifying your project until you click Apply.")).small().color(theme::text_dim()));
+                ui.add_space(6.0);
+                egui::Grid::new("whatif_ctrl").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
+                    ui.label(tr("Task:"));
+                    let cur_name = leaves.iter().find(|(u, _)| *u == st.task_uid).map(|(_, s)| s.clone()).unwrap_or_default();
+                    egui::ComboBox::from_id_salt("wi_task").width(380.0).selected_text(cur_name).show_ui(ui, |ui| {
+                        for (u, label) in &leaves {
+                            ui.selectable_value(&mut st.task_uid, *u, label);
+                        }
+                    });
+                    ui.end_row();
+
+                    ui.label(tr("Change (working days):"));
+                    ui.horizontal(|ui| {
+                        ui.add(egui::DragValue::new(&mut st.delta_days).range(-60..=365).suffix(" d"));
+                        for d in [-5, 5, 10, 14, 30] {
+                            let lbl = if d > 0 { format!("+{d}d") } else { format!("{d}d") };
+                            if ui.small_button(lbl).clicked() {
+                                st.delta_days = d;
+                            }
+                        }
+                    });
+                    ui.end_row();
+
+                    ui.label(tr("Simulation mode:"));
+                    ui.horizontal(|ui| {
+                        ui.radio_value(&mut st.mode, crate::health::WhatIfMode::ExtendDuration, tr("Extend / shorten duration"));
+                        ui.radio_value(&mut st.mode, crate::health::WhatIfMode::DelayStart, tr("Delay start date"));
+                    });
+                    ui.end_row();
+                });
+                ui.add_space(8.0);
+                match &sim {
+                    Ok(res) => {
+                        let col = if res.project_delta_days > 0 {
+                            egui::Color32::from_rgb(0xC4, 0x31, 0x4B)
+                        } else if res.project_delta_days < 0 {
+                            theme::accent()
+                        } else {
+                            theme::text_color()
+                        };
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(tr("Project Finish:")).strong());
+                            ui.label(format!("{}  ->  {}", app.fmt_finish(res.old_project_finish), app.fmt_finish(res.new_project_finish)));
+                            ui.label(RichText::new(format!("({:+} d)", res.project_delta_days)).strong().color(col));
+                        });
+                        ui.add_space(6.0);
+                        ui.label(RichText::new(trf("Affected tasks ({})", &[&res.affected_tasks.len().to_string()])).strong());
+                        egui::ScrollArea::vertical().id_salt("wi_tasks").max_height(150.0).show(ui, |ui| {
+                            if res.affected_tasks.is_empty() {
+                                ui.label(RichText::new(tr("No tasks affected (absorbed by float).")).color(theme::text_dim()));
+                            } else {
+                                egui::Grid::new("wi_tgrid").striped(true).spacing([12.0, 3.0]).show(ui, |ui| {
+                                    ui.label(RichText::new(tr("Task Name")).strong());
+                                    ui.label(RichText::new(tr("Old Finish")).strong());
+                                    ui.label(RichText::new(tr("New Finish")).strong());
+                                    ui.label(RichText::new(tr("Shift")).strong());
+                                    ui.end_row();
+                                    for at in res.affected_tasks.iter().take(40) {
+                                        if ui.link(crate::thai::shape(&at.name).to_string()).clicked() {
+                                            jump_uid = Some(at.uid);
+                                        }
+                                        ui.label(app.fmt_finish(at.old_finish));
+                                        ui.label(app.fmt_finish(at.new_finish));
+                                        let tag = if at.became_critical { format!("{:+} d *", at.delta_days) } else { format!("{:+} d", at.delta_days) };
+                                        ui.label(tag);
+                                        ui.end_row();
+                                    }
+                                });
+                            }
+                        });
+                        if !res.affected_payments.is_empty() {
+                            ui.add_space(6.0);
+                            ui.label(RichText::new(trf("Affected payment installments ({})", &[&res.affected_payments.len().to_string()])).strong());
+                            egui::Grid::new("wi_pgrid").striped(true).spacing([12.0, 3.0]).show(ui, |ui| {
+                                for ap in &res.affected_payments {
+                                    ui.label(crate::thai::shape(&ap.name).to_string());
+                                    ui.label(ap.old_due.map(|d| app.fmt_date(d)).unwrap_or_default());
+                                    ui.label("->");
+                                    ui.label(ap.new_due.map(|d| app.fmt_date(d)).unwrap_or_default());
+                                    ui.label(format!("{:+} d", ap.delta_days));
+                                    ui.end_row();
+                                }
+                            });
+                        }
+                    }
+                    Err(e) => {
+                        ui.label(RichText::new(e).color(egui::Color32::from_rgb(0xC4, 0x31, 0x4B)));
+                    }
+                }
+                ui.add_space(10.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add(egui::Button::new(tr("Close")).min_size(Vec2::new(76.0, 26.0))).clicked() {
+                        close = true;
+                    }
+                    if ui.add_enabled(sim.is_ok() && st.delta_days != 0, egui::Button::new(RichText::new(tr("Apply to Schedule")).strong()).min_size(Vec2::new(120.0, 26.0))).clicked() {
+                        apply = true;
+                    }
+                });
+            });
+            if let Some(u) = jump_uid {
+                keep = false;
+                app.jump_to_task_uid(u);
+            } else if close || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                keep = false;
+            } else if apply {
+                keep = false;
+                app.checkpoint();
+                if let Err(e) = crate::health::apply_what_if(&mut app.doc, st.task_uid, st.delta_days as i64, st.mode) {
+                    app.show_error(e);
+                } else {
+                    app.recalc();
+                    app.status = tr("Applied What-If scenario to schedule").into();
+                }
+            } else {
+                next = Some(Dialog::WhatIf(st));
             }
         }
         Dialog::Zoom(mut st) => {

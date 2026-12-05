@@ -676,7 +676,16 @@ pub fn is_dark() -> bool {
 
 /// Adaptive UI colors (Light / Dark Mode).
 pub fn bg() -> Color32 {
-    if is_dark() { Color32::from_rgb(0x1E, 0x22, 0x26) } else { Color32::WHITE }
+    if is_dark() { Color32::from_rgb(0x1E, 0x22, 0x26) } else { TIMELINE_BG }
+}
+pub fn surface() -> Color32 {
+    if is_dark() { Color32::from_rgb(0x25, 0x2A, 0x30) } else { Color32::from_rgb(0xF3, 0xF4, 0xF3) }
+}
+pub fn card_bg() -> Color32 {
+    if is_dark() { Color32::from_rgb(0x2B, 0x31, 0x39) } else { Color32::WHITE }
+}
+pub fn tab_row_bg() -> Color32 {
+    if is_dark() { Color32::from_rgb(0x20, 0x25, 0x2B) } else { TAB_ROW }
 }
 pub fn header_bg() -> Color32 {
     if is_dark() { Color32::from_rgb(0x2C, 0x32, 0x3A) } else { HEADER_BG }
