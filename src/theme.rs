@@ -665,6 +665,67 @@ pub fn install_fonts(ctx: &egui::Context) {
         s.spacing.button_padding = Vec2::new(8.0, 3.0);
         s.spacing.item_spacing = Vec2::new(6.0, 4.0);
     });
+    apply_theme(ctx, is_dark());
+}
+
+static DARK_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn is_dark() -> bool {
+    DARK_MODE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Adaptive UI colors (Light / Dark Mode).
+pub fn bg() -> Color32 {
+    if is_dark() { Color32::from_rgb(0x1E, 0x22, 0x26) } else { Color32::WHITE }
+}
+pub fn header_bg() -> Color32 {
+    if is_dark() { Color32::from_rgb(0x2C, 0x32, 0x3A) } else { HEADER_BG }
+}
+pub fn text_color() -> Color32 {
+    if is_dark() { Color32::from_rgb(0xE6, 0xEC, 0xF2) } else { TEXT }
+}
+pub fn text_dim() -> Color32 {
+    if is_dark() { Color32::from_rgb(0x9A, 0xA5, 0xB4) } else { TEXT_DIM }
+}
+pub fn accent() -> Color32 {
+    if is_dark() { Color32::from_rgb(0x3D, 0xB8, 0x6F) } else { GREEN }
+}
+
+static APPLIED_THEME: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Apply Light or Dark visuals to the egui context (cheap when unchanged).
+pub fn apply_theme(ctx: &egui::Context, dark: bool) {
+    DARK_MODE.store(dark, std::sync::atomic::Ordering::Relaxed);
+    let want = if dark { 2 } else { 1 };
+    if APPLIED_THEME.swap(want, std::sync::atomic::Ordering::Relaxed) == want {
+        return;
+    }
+    ctx.all_styles_mut(|s| {
+        if dark {
+            s.visuals = egui::Visuals::dark();
+            s.visuals.panel_fill = Color32::from_rgb(0x1E, 0x22, 0x26);
+            s.visuals.window_fill = Color32::from_rgb(0x25, 0x2A, 0x30);
+            s.visuals.extreme_bg_color = Color32::from_rgb(0x18, 0x1B, 0x1F);
+            s.visuals.faint_bg_color = Color32::from_rgb(0x24, 0x29, 0x2F);
+            s.visuals.override_text_color = Some(Color32::from_rgb(0xE6, 0xEC, 0xF2));
+            s.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(0x45, 0x4E, 0x59));
+            s.visuals.selection.bg_fill = Color32::from_rgb(0x1E, 0x4D, 0x33);
+            s.visuals.selection.stroke = Stroke::new(1.0_f32, Color32::from_rgb(0x3D, 0xB8, 0x6F));
+            s.visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(0x31, 0x38, 0x42);
+            s.visuals.widgets.active.weak_bg_fill = Color32::from_rgb(0x3B, 0x44, 0x50);
+        } else {
+            s.visuals = egui::Visuals::light();
+            s.visuals.panel_fill = Color32::WHITE;
+            s.visuals.window_fill = Color32::WHITE;
+            s.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(0xB4, 0xB8, 0xB4));
+            s.visuals.selection.bg_fill = GREEN_LIGHT;
+            s.visuals.selection.stroke = Stroke::new(1.0_f32, GREEN);
+            s.visuals.widgets.hovered.weak_bg_fill = HOVER_BG;
+            s.visuals.widgets.active.weak_bg_fill = PRESSED_BG;
+        }
+        s.visuals.window_corner_radius = egui::CornerRadius::same(2);
+        s.visuals.menu_corner_radius = egui::CornerRadius::same(2);
+    });
 }
 
 /// A dialog (popup card): roomy margins, rounded corners and a soft shadow, so its content does
@@ -674,12 +735,17 @@ pub fn modal(id: egui::Id) -> egui::Modal {
 }
 
 pub fn dialog_frame() -> egui::Frame {
+    let (fill, stroke) = if is_dark() {
+        (Color32::from_rgb(0x25, 0x2A, 0x30), Color32::from_rgb(0x3E, 0x46, 0x50))
+    } else {
+        (Color32::WHITE, Color32::from_rgb(0xD2, 0xD6, 0xD2))
+    };
     egui::Frame::new()
         .inner_margin(egui::Margin { left: 22, right: 22, top: 18, bottom: 16 })
         .corner_radius(8)
-        .fill(Color32::WHITE)
-        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(0xD2, 0xD6, 0xD2)))
-        .shadow(egui::epaint::Shadow { offset: [0, 6], blur: 24, spread: 0, color: Color32::from_black_alpha(46) })
+        .fill(fill)
+        .stroke(Stroke::new(1.0_f32, stroke))
+        .shadow(egui::epaint::Shadow { offset: [0, 6], blur: 24, spread: 0, color: Color32::from_black_alpha(if is_dark() { 110 } else { 46 }) })
 }
 
 /// Spacing inside dialogs: a little more air between rows and around button text.

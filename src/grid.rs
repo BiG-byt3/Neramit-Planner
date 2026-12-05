@@ -435,7 +435,7 @@ fn util_days(app: &App, m: i64) -> String {
 
 pub fn task_grid(app: &mut App, ui: &mut Ui, rect: Rect, cmds: &mut Vec<Cmd>) {
     let p = ui.painter_at(rect);
-    p.rect_filled(rect, 0.0, Color32::WHITE);
+    p.rect_filled(rect, 0.0, theme::bg());
     let hh = header_h(app);
     let header = Rect::from_min_size(rect.min, Vec2::new(rect.width(), hh));
     let body = Rect::from_min_max(Pos2::new(rect.left(), rect.top() + hh), rect.max);
@@ -1083,7 +1083,7 @@ fn draw_editor(app: &mut App, ui: &mut Ui, body: Rect, col_x: impl Fn(usize) -> 
 
 pub fn resource_grid(app: &mut App, ui: &mut Ui, rect: Rect, cmds: &mut Vec<Cmd>) {
     let p = ui.painter_at(rect);
-    p.rect_filled(rect, 0.0, Color32::WHITE);
+    p.rect_filled(rect, 0.0, theme::bg());
     let body = Rect::from_min_max(Pos2::new(rect.left(), rect.top() + HEADER_H), rect.max);
     let mut xs = Vec::new();
     let mut x = rect.left() + ID_W;

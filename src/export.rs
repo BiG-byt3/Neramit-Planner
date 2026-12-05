@@ -83,6 +83,7 @@ pub struct ExportData {
     pub resources: Vec<ExportResource>,
     pub scurve: Option<crate::scurve::SCurve>,
     pub payments: Option<ExportPayments>,
+    pub cash_flow: Option<crate::reports::CashFlowData>,
     pub loc: Locale,
     pub show_critical: bool,
     pub calendar: crate::model::Calendar,
@@ -176,6 +177,7 @@ impl ExportData {
             project_start: doc.start,
             schedule: crate::payments::schedule(doc, status_date),
         });
+        let cash_flow = (!doc.tasks.is_empty()).then(|| crate::reports::compute_cash_flow(doc, status_date));
         let mut sub: Vec<String> = Vec::new();
         if !doc.company.trim().is_empty() {
             sub.push(doc.company.trim().to_string());
@@ -195,6 +197,7 @@ impl ExportData {
             resources,
             scurve,
             payments,
+            cash_flow,
             loc: app.loc.clone(),
             show_critical: doc.formatting.show_critical,
             calendar: doc.calendar.clone(),
@@ -544,6 +547,58 @@ fn xlsx(path: &Path, d: &ExportData) -> Result<(), rust_xlsxwriter::XlsxError> {
         ws.write_number_with_format(r, 6, -s.rows.iter().map(|x| x.advance).sum::<f64>(), &moneyb)?;
         ws.write_number_with_format(r, 7, -s.retention_total, &moneyb)?;
         ws.write_number_with_format(r, 8, s.net_total + s.advance_amount, &moneyb)?;
+        ws.set_landscape();
+    }
+
+    // ---------------- Cash Flow Forecast
+    if let Some(cf) = &d.cash_flow {
+        let ws = wb.add_worksheet();
+        ws.set_name(excel_sheet_name(tr_raw("Cash Flow")))?;
+        let bold = base.clone().set_bold();
+        let moneyf = base.clone().set_num_format(money_fmt).set_align(FormatAlign::Right);
+        let moneyb = bold.clone().set_num_format(money_fmt).set_align(FormatAlign::Right);
+        let datef = base.clone().set_num_format("mmm yyyy").set_align(FormatAlign::Center);
+        let cols: &[(&str, f64)] = if cf.has_payments {
+            &[
+                ("Month", 14.0),
+                ("Cost Out", 16.0),
+                ("Cumulative Cost", 18.0),
+                ("Payment In", 16.0),
+                ("Cumulative Payment In", 20.0),
+                ("Net Cash Flow", 16.0),
+                ("Cumulative Net", 18.0),
+            ]
+        } else {
+            &[("Month", 14.0), ("Cost Out", 16.0), ("Cumulative Cost", 18.0)]
+        };
+        for (c, (name, w)) in cols.iter().enumerate() {
+            ws.set_column_width(c as u16, *w)?;
+            ws.write_string_with_format(0, c as u16, tr_raw(name), &header)?;
+        }
+        ws.set_row_height(0, 22)?;
+        ws.set_freeze_panes(1, 0)?;
+        let mut r = 1u32;
+        for row in &cf.rows {
+            ws.write_datetime_with_format(r, 0, to_xl(row.month)?, &datef)?;
+            ws.write_number_with_format(r, 1, row.cost_out, &moneyf)?;
+            ws.write_number_with_format(r, 2, row.cum_cost_out, &moneyf)?;
+            if cf.has_payments {
+                ws.write_number_with_format(r, 3, row.payment_in, &moneyf)?;
+                ws.write_number_with_format(r, 4, row.cum_payment_in, &moneyf)?;
+                ws.write_number_with_format(r, 5, row.net, &moneyf)?;
+                ws.write_number_with_format(r, 6, row.cum_net, &moneyf)?;
+            }
+            r += 1;
+        }
+        ws.write_string_with_format(r, 0, tr_raw("Total"), &bold)?;
+        ws.write_number_with_format(r, 1, cf.total_cost, &moneyb)?;
+        ws.write_number_with_format(r, 2, cf.total_cost, &moneyb)?;
+        if cf.has_payments {
+            ws.write_number_with_format(r, 3, cf.total_payment_in, &moneyb)?;
+            ws.write_number_with_format(r, 4, cf.total_payment_in, &moneyb)?;
+            ws.write_number_with_format(r, 5, cf.net_total, &moneyb)?;
+            ws.write_number_with_format(r, 6, cf.net_total, &moneyb)?;
+        }
         ws.set_landscape();
     }
 
@@ -1409,6 +1464,559 @@ fn assemble(fonts: &Fonts, contents: &[String], title: &str, page_w: f32, page_h
     out
 }
 
+// ====================================================================== PDF: Reports
+
+struct ReportPdf {
+    fonts: Fonts,
+    pages: Vec<String>,
+    ops: String,
+    y: f32,
+    w: f32,
+    h: f32,
+    title: String,
+    subtitle: String,
+    printed: String,
+}
+
+impl ReportPdf {
+    fn new(title: String, subtitle: String, printed: String) -> Self {
+        let (w, h) = A4; // A4 landscape
+        let mut r = ReportPdf { fonts: Fonts::new(), pages: Vec::new(), ops: String::new(), y: MARGIN, w, h, title, subtitle, printed };
+        r.start_page();
+        r
+    }
+
+    fn content_w(&self) -> f32 {
+        self.w - MARGIN * 2.0
+    }
+
+    fn bottom_limit(&self) -> f32 {
+        self.h - MARGIN - 24.0
+    }
+
+    fn draw(&mut self, f: impl FnOnce(&mut Canvas<'_>)) {
+        let mut c = Canvas { ops: std::mem::take(&mut self.ops), page_h: self.h, fonts: &mut self.fonts, rec: None };
+        f(&mut c);
+        self.ops = c.ops;
+    }
+
+    fn start_page(&mut self) {
+        let (w, title, sub) = (self.w, self.title.clone(), self.subtitle.clone());
+        self.draw(|cv| {
+            let green = rgb(0x14, 0x7A, 0x42);
+            let dim = rgb(0x55, 0x55, 0x55);
+            let grid = rgb(0xCF, 0xD6, 0xD1);
+            cv.fill_rect(MARGIN, MARGIN, w - MARGIN * 2.0, 4.0, green);
+            cv.text(MARGIN, MARGIN + 20.0, 14.0, true, &shape(&title), green);
+            if !sub.is_empty() {
+                cv.text(MARGIN, MARGIN + 33.0, 8.0, false, &shape(&sub), dim);
+            }
+            cv.line(&[(MARGIN, MARGIN + 40.0), (w - MARGIN, MARGIN + 40.0)], grid, 0.6, None);
+        });
+        self.y = MARGIN + 50.0;
+    }
+
+    fn finish_page(&mut self) {
+        if !self.ops.is_empty() {
+            self.pages.push(std::mem::take(&mut self.ops));
+        }
+    }
+
+    fn ensure(&mut self, need: f32) {
+        if self.y + need > self.bottom_limit() {
+            self.finish_page();
+            self.start_page();
+        }
+    }
+
+    fn heading(&mut self, text: &str) {
+        self.ensure(24.0);
+        self.y += 6.0;
+        let y = self.y;
+        self.draw(|cv| {
+            cv.text(MARGIN, y + 11.0, 10.5, true, &shape(text), rgb(0x1E, 0x24, 0x21));
+        });
+        self.y += 18.0;
+    }
+
+    fn note(&mut self, text: &str) {
+        self.ensure(14.0);
+        let y = self.y;
+        self.draw(|cv| {
+            cv.text(MARGIN, y + 9.0, 7.8, false, &shape(text), rgb(0x55, 0x55, 0x55));
+        });
+        self.y += 13.0;
+    }
+
+    fn kpis(&mut self, items: &[(String, String)]) {
+        if items.is_empty() {
+            return;
+        }
+        self.ensure(46.0);
+        let n = items.len().max(1) as f32;
+        let gap = 8.0;
+        let card_w = (self.content_w() - gap * (n - 1.0)) / n;
+        let card_h = 38.0;
+        let y = self.y;
+        self.draw(|cv| {
+            for (k, (val, cap)) in items.iter().enumerate() {
+                let x = MARGIN + k as f32 * (card_w + gap);
+                cv.fill_rect(x, y, card_w, card_h, rgb(0xF4, 0xF7, 0xF5));
+                cv.stroke_rect(x, y, card_w, card_h, rgb(0xD4, 0xDF, 0xD8), 0.5);
+                cv.text_in(x + 6.0, y + 3.0, card_w - 12.0, 19.0, 12.0, true, &shape(val), 0, rgb(0x14, 0x7A, 0x42));
+                cv.text_in(x + 6.0, y + 21.0, card_w - 12.0, 14.0, 7.5, false, &shape(cap), 0, rgb(0x55, 0x55, 0x55));
+            }
+        });
+        self.y += card_h + 10.0;
+    }
+
+    fn line_chart(&mut self, h: f32, labels: &[String], series: &[(&str, Rgb, Vec<f64>)], fmt_y: &dyn Fn(f64) -> String) {
+        if labels.is_empty() {
+            return;
+        }
+        self.ensure(h + 26.0);
+        let top = self.y;
+        let cw = self.content_w();
+        let left = MARGIN + 56.0;
+        let right = MARGIN + cw - 12.0;
+        let plot_top = top + 16.0;
+        let plot_bot = top + h - 22.0;
+        let plot_w = (right - left).max(40.0);
+        let plot_h = (plot_bot - plot_top).max(40.0);
+        let max_v = series.iter().flat_map(|s| s.2.iter().copied()).fold(0.0_f64, f64::max).max(1.0) * 1.1;
+        let min_v = series.iter().flat_map(|s| s.2.iter().copied()).fold(0.0_f64, f64::min).min(0.0);
+        let span = (max_v - min_v).max(1.0);
+
+        self.draw(|cv| {
+            cv.fill_rect(MARGIN, top, cw, h, rgb(0xFC, 0xFD, 0xFC));
+            cv.stroke_rect(MARGIN, top, cw, h, rgb(0xDC, 0xE2, 0xDE), 0.5);
+
+            let mut lx = left;
+            for (name, c, _) in series {
+                cv.fill_rect(lx, top + 5.0, 10.0, 5.0, *c);
+                let t = shape(name);
+                cv.text(lx + 13.0, top + 10.0, 7.2, false, &t, rgb(0x33, 0x33, 0x33));
+                lx += 24.0 + cv.fonts.width(&t, 7.2, false);
+            }
+
+            for i in 0..=4 {
+                let frac = i as f32 / 4.0;
+                let py = plot_bot - frac * plot_h;
+                let val = min_v + frac as f64 * span;
+                cv.line(&[(left, py), (right, py)], rgb(0xE4, 0xE8, 0xE5), 0.4, None);
+                cv.text_in(MARGIN + 2.0, py - 6.0, 50.0, 12.0, 6.8, false, &shape(&fmt_y(val)), 2, rgb(0x55, 0x55, 0x55));
+            }
+
+            let n = labels.len();
+            let x_of = |i: usize| if n <= 1 { left + plot_w / 2.0 } else { left + plot_w * (i as f32 / (n - 1) as f32) };
+            let y_of = |v: f64| plot_bot - (((v - min_v) / span) as f32).clamp(0.0, 1.0) * plot_h;
+
+            let step = (n / 12).max(1);
+            for (i, lab) in labels.iter().enumerate() {
+                if i % step == 0 || i + 1 == n {
+                    let x = x_of(i);
+                    let t = shape(lab);
+                    let tw = cv.fonts.width(&t, 6.6, false);
+                    cv.text((x - tw / 2.0).clamp(left, right - tw), plot_bot + 12.0, 6.6, false, &t, rgb(0x55, 0x55, 0x55));
+                }
+            }
+
+            for (_, c, vals) in series {
+                if vals.len() >= 2 {
+                    let pts: Vec<(f32, f32)> = vals.iter().enumerate().map(|(i, v)| (x_of(i), y_of(*v))).collect();
+                    cv.line(&pts, *c, 1.5, None);
+                } else if let Some(v) = vals.first() {
+                    cv.fill_rect(x_of(0) - 2.0, y_of(*v) - 2.0, 4.0, 4.0, *c);
+                }
+            }
+        });
+        self.y += h + 10.0;
+    }
+
+    fn bar_chart(&mut self, h: f32, labels: &[String], series: &[(&str, Rgb, Vec<f64>)], fmt_y: &dyn Fn(f64) -> String) {
+        if labels.is_empty() {
+            return;
+        }
+        self.ensure(h + 26.0);
+        let top = self.y;
+        let cw = self.content_w();
+        let left = MARGIN + 56.0;
+        let right = MARGIN + cw - 12.0;
+        let plot_top = top + 16.0;
+        let plot_bot = top + h - 22.0;
+        let plot_w = (right - left).max(40.0);
+        let plot_h = (plot_bot - plot_top).max(40.0);
+        let max_v = series.iter().flat_map(|s| s.2.iter().copied()).fold(0.0_f64, f64::max).max(1.0) * 1.1;
+
+        self.draw(|cv| {
+            cv.fill_rect(MARGIN, top, cw, h, rgb(0xFC, 0xFD, 0xFC));
+            cv.stroke_rect(MARGIN, top, cw, h, rgb(0xDC, 0xE2, 0xDE), 0.5);
+
+            let mut lx = left;
+            for (name, c, _) in series {
+                cv.fill_rect(lx, top + 5.0, 10.0, 5.0, *c);
+                let t = shape(name);
+                cv.text(lx + 13.0, top + 10.0, 7.2, false, &t, rgb(0x33, 0x33, 0x33));
+                lx += 24.0 + cv.fonts.width(&t, 7.2, false);
+            }
+
+            for i in 0..=4 {
+                let frac = i as f32 / 4.0;
+                let py = plot_bot - frac * plot_h;
+                cv.line(&[(left, py), (right, py)], rgb(0xE4, 0xE8, 0xE5), 0.4, None);
+                cv.text_in(MARGIN + 2.0, py - 6.0, 50.0, 12.0, 6.8, false, &shape(&fmt_y(frac as f64 * max_v)), 2, rgb(0x55, 0x55, 0x55));
+            }
+
+            let n = labels.len();
+            let ns = series.len().max(1);
+            let group_w = plot_w / n as f32;
+            let bw = ((group_w * 0.72) / ns as f32).clamp(2.0, 26.0);
+            let step = (n / 12).max(1);
+            for i in 0..n {
+                let gx = left + i as f32 * group_w + (group_w - bw * ns as f32) / 2.0;
+                for (s, (_, c, vals)) in series.iter().enumerate() {
+                    let v = vals.get(i).copied().unwrap_or(0.0).max(0.0);
+                    let bh = ((v / max_v) as f32).clamp(0.0, 1.0) * plot_h;
+                    if bh > 0.3 {
+                        cv.fill_rect(gx + s as f32 * bw, plot_bot - bh, (bw - 1.0).max(1.0), bh, *c);
+                    }
+                }
+                if i % step == 0 || i + 1 == n {
+                    let t = shape(&labels[i]);
+                    let cx = left + (i as f32 + 0.5) * group_w;
+                    let tw = cv.fonts.width(&t, 6.5, false);
+                    cv.text((cx - tw / 2.0).clamp(left, right - tw), plot_bot + 12.0, 6.5, false, &t, rgb(0x55, 0x55, 0x55));
+                }
+            }
+        });
+        self.y += h + 10.0;
+    }
+
+    fn table(&mut self, headers: &[&str], weights: &[f32], aligns: &[u8], rows: &[Vec<String>]) {
+        if rows.is_empty() || headers.is_empty() {
+            return;
+        }
+        let cw = self.content_w();
+        let wsum: f32 = weights.iter().sum::<f32>().max(1.0);
+        let col_w: Vec<f32> = weights.iter().map(|w| cw * w / wsum).collect();
+        let head_h = 16.0;
+        let row_h = 13.5;
+
+        let draw_header = |this: &mut Self| {
+            let y = this.y;
+            this.draw(|cv| {
+                cv.fill_rect(MARGIN, y, cw, head_h, rgb(0x14, 0x7A, 0x42));
+                let mut x = MARGIN;
+                for (k, h) in headers.iter().enumerate() {
+                    cv.text_in(x, y, col_w[k], head_h, 7.2, true, &shape(h), aligns.get(k).copied().unwrap_or(0), rgb(0xFF, 0xFF, 0xFF));
+                    x += col_w[k];
+                }
+            });
+            this.y += head_h;
+        };
+
+        self.ensure(head_h + row_h * 2.0);
+        draw_header(self);
+
+        for (ri, r) in rows.iter().enumerate() {
+            if self.y + row_h > self.bottom_limit() {
+                self.finish_page();
+                self.start_page();
+                draw_header(self);
+            }
+            let y = self.y;
+            let is_total = ri + 1 == rows.len() && r.first().is_some_and(|s| s == tr_raw("Total") || s == tr("Total"));
+            self.draw(|cv| {
+                if is_total {
+                    cv.fill_rect(MARGIN, y, cw, row_h, rgb(0xEA, 0xF2, 0xEC));
+                } else if ri % 2 == 1 {
+                    cv.fill_rect(MARGIN, y, cw, row_h, rgb(0xF7, 0xF9, 0xF8));
+                }
+                cv.line(&[(MARGIN, y + row_h), (MARGIN + cw, y + row_h)], rgb(0xE2, 0xE6, 0xE3), 0.35, None);
+                let mut x = MARGIN;
+                for (k, cell) in r.iter().enumerate().take(col_w.len()) {
+                    cv.text_in(x, y, col_w[k], row_h, 7.0, is_total, &shape(cell), aligns.get(k).copied().unwrap_or(0), rgb(0x22, 0x22, 0x22));
+                    x += col_w[k];
+                }
+            });
+            self.y += row_h;
+        }
+        self.y += 8.0;
+    }
+
+    fn build(mut self) -> Vec<u8> {
+        self.finish_page();
+        let total = self.pages.len().max(1);
+        let (w, h, title, printed) = (self.w, self.h, self.title.clone(), self.printed.clone());
+        let grid = rgb(0xCF, 0xD6, 0xD1);
+        let dim = rgb(0x55, 0x55, 0x55);
+        for i in 0..self.pages.len() {
+            let mut cv = Canvas { ops: std::mem::take(&mut self.pages[i]), page_h: h, fonts: &mut self.fonts, rec: None };
+            let fy = h - MARGIN - 6.0;
+            cv.line(&[(MARGIN, fy - 12.0), (w - MARGIN, fy - 12.0)], grid, 0.5, None);
+            cv.text(MARGIN, fy, 7.0, false, &shape(&title), dim);
+            let pg = shape(&trf("Page {} of {}", &[&(i + 1).to_string(), &total.to_string()]));
+            let pw = cv.fonts.width(&pg, 7.0, false);
+            cv.text((w - pw) / 2.0, fy, 7.0, false, &pg, dim);
+            let pr = shape(&trf("Printed {}", &[&printed]));
+            let prw = cv.fonts.width(&pr, 7.0, false);
+            cv.text(w - MARGIN - prw, fy, 7.0, false, &pr, dim);
+            self.pages[i] = std::mem::take(&mut cv.ops);
+        }
+        assemble(&self.fonts, &self.pages, &self.title, w, h)
+    }
+}
+
+/// Export any built-in report (S-Curve, Payment Schedule, Earned Value, Cash Flow, Cost Overview, ...)
+/// as a vector PDF with charts and tables.
+pub fn write_report_pdf(path: &Path, app: &App, kind: crate::reports::ReportKind) -> Result<(), String> {
+    let bytes = report_pdf_bytes(app, kind);
+    std::fs::write(path, bytes).map_err(|e| format!("Cannot write the PDF file: {e}"))
+}
+
+pub fn report_pdf_bytes(app: &App, kind: crate::reports::ReportKind) -> Vec<u8> {
+    use crate::reports::ReportKind;
+    let doc = &app.doc;
+    let today = chrono::Local::now().date_naive();
+    let status = doc.status_date.unwrap_or(today);
+    let money = |v: f64| crate::util::fmt_money(v);
+    let pct = |v: f64| format!("{v:.2}%");
+    let month_str = |d: NaiveDate| format!("{} {:02}", app.loc.month_abbr(d), app.loc.year(d).rem_euclid(100));
+    let proj_title = if !doc.title.trim().is_empty() {
+        doc.title.trim().to_string()
+    } else {
+        app.path.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Project1".into())
+    };
+    let report_title = format!("{} — {}", tr_raw(kind.label()), proj_title);
+    let mut sub = vec![format!("{} - {}", app.fmt_date(doc.start), app.fmt_finish(doc.finish_date()))];
+    if !doc.company.trim().is_empty() {
+        sub.push(doc.company.trim().to_string());
+    }
+    if !doc.manager.trim().is_empty() {
+        sub.push(format!("{} {}", tr_raw("Manager:"), doc.manager.trim()));
+    }
+    sub.push(trf("Status as of {}", &[&app.loc.long_date(status)]));
+
+    let mut pdf = ReportPdf::new(report_title, sub.join("   ·   "), app.loc.long_date(today));
+    let blue = rgb(0x2B, 0x6C, 0xB0);
+    let green = rgb(0x14, 0x7A, 0x42);
+    let orange = rgb(0xD9, 0x77, 0x06);
+    let grey = rgb(0x70, 0x70, 0x70);
+
+    match kind {
+        ReportKind::SCurve => {
+            let sc = crate::scurve::compute(doc, status, 0, 0);
+            let var = sc.actual_at_status - sc.plan_at_status;
+            pdf.kpis(&[
+                (pct(sc.plan_at_status), tr_raw("Planned (to status date)").into()),
+                (pct(sc.actual_at_status), tr_raw("Actual").into()),
+                (format!("{:+.2}%", var), tr_raw(if var >= 0.0 { "Ahead of plan" } else { "Behind plan" }).into()),
+                (tr_raw(sc.basis.label()).into(), tr_raw("Weight by:").into()),
+            ]);
+            let labels: Vec<String> = sc.ends.iter().enumerate().map(|(k, d)| {
+                if k == 0 {
+                    tr_raw("Start").to_string()
+                } else {
+                    let prev = *d - chrono::Duration::days(1);
+                    if sc.weekly { app.fmt_date(prev) } else { month_str(prev) }
+                }
+            }).collect();
+            let mut series: Vec<(&str, Rgb, Vec<f64>)> = vec![(tr_raw("Planned"), blue, sc.plan.clone())];
+            if let Some(cur) = &sc.current {
+                series.push((tr_raw("Current schedule"), grey, cur.clone()));
+            }
+            series.push((tr_raw("Actual"), green, sc.actual.clone()));
+            pdf.heading(tr_raw("S-Curve"));
+            pdf.line_chart(190.0, &labels, &series, &|v| format!("{v:.0}%"));
+
+            pdf.heading(tr_raw("Progress by period"));
+            let mut rows = Vec::new();
+            for k in 1..sc.ends.len() {
+                let p_cum = sc.plan[k];
+                let p_per = p_cum - sc.plan[k - 1];
+                let (a_per, a_cum, v_s) = if k < sc.actual.len() {
+                    let ac = sc.actual[k];
+                    (pct(ac - sc.actual[k - 1]), pct(ac), format!("{:+.2}%", ac - p_cum))
+                } else {
+                    (String::new(), String::new(), String::new())
+                };
+                rows.push(vec![labels[k].clone(), pct(p_per), pct(p_cum), a_per, a_cum, v_s]);
+            }
+            pdf.table(
+                &[tr_raw("Period"), tr_raw("Planned"), tr_raw("Cumulative Planned"), tr_raw("Actual"), tr_raw("Cumulative Actual"), tr_raw("Variance")],
+                &[1.4, 1.0, 1.2, 1.0, 1.2, 1.0],
+                &[0, 2, 2, 2, 2, 2],
+                &rows,
+            );
+            if !sc.groups.is_empty() {
+                pdf.heading(tr_raw("Weight and progress of each phase"));
+                let grows: Vec<Vec<String>> = sc.groups.iter().map(|g| vec![g.name.clone(), pct(g.weight), pct(g.plan), pct(g.actual), format!("{:+.2}%", g.actual - g.plan)]).collect();
+                pdf.table(
+                    &[tr_raw("Name"), tr_raw("Weight"), tr_raw("Planned"), tr_raw("Actual"), tr_raw("Variance")],
+                    &[3.0, 1.0, 1.0, 1.0, 1.0],
+                    &[0, 2, 2, 2, 2],
+                    &grows,
+                );
+            }
+        }
+        ReportKind::Payments => {
+            let s = crate::payments::schedule(doc, status);
+            pdf.kpis(&[
+                (money(s.contract), tr_raw("Contract value").into()),
+                (money(s.due_net), tr_raw("Ready to bill (net)").into()),
+                (money(s.paid_net), tr_raw("Received (net)").into()),
+                (money(s.net_total - s.paid_net), tr_raw("Still to receive (net)").into()),
+            ]);
+            if crate::i18n::is_thai() && s.contract > 0.0 {
+                pdf.note(&format!("({})", crate::thai::baht_text(s.contract)));
+            }
+            pdf.heading(tr_raw("Installments"));
+            let mut rows = Vec::new();
+            if s.advance_amount > 0.0 {
+                rows.push(vec![tr_raw("Advance payment").into(), tr_raw("Contract signed").into(), app.fmt_date(doc.start), pct(doc.payments.advance_pct), money(s.advance_amount), String::new(), String::new(), money(s.advance_amount), String::new()]);
+            }
+            for r in &s.rows {
+                let due = r.due.map(|d| app.fmt_date(d)).unwrap_or_default();
+                rows.push(vec![r.name.clone(), r.condition.clone(), due, pct(r.pct), money(r.amount), money(-r.advance), money(-r.retention), money(r.net), tr_raw(r.status.label()).into()]);
+            }
+            rows.push(vec![
+                tr_raw("Total").into(),
+                String::new(),
+                String::new(),
+                pct(s.pct_sum),
+                money(s.rows.iter().map(|r| r.amount).sum()),
+                money(-s.rows.iter().map(|r| r.advance).sum::<f64>()),
+                money(-s.retention_total),
+                money(s.net_total + s.advance_amount),
+                String::new(),
+            ]);
+            pdf.table(
+                &[tr_raw("Installment"), tr_raw("Due when this task is done"), tr_raw("Due"), tr_raw("Share of contract"), tr_raw("Amount"), tr_raw("Advance recovered"), tr_raw("Retention"), tr_raw("Net"), tr_raw("Status")],
+                &[1.2, 2.0, 0.9, 0.7, 1.0, 0.9, 0.9, 1.0, 1.0],
+                &[0, 0, 1, 2, 2, 2, 2, 2, 1],
+                &rows,
+            );
+            let cf = crate::reports::compute_cash_flow(doc, status);
+            let labels: Vec<String> = cf.rows.iter().map(|r| month_str(r.month)).collect();
+            pdf.heading(tr_raw("Money in and out"));
+            pdf.line_chart(
+                170.0,
+                &labels,
+                &[(tr_raw("Money in (net)"), green, cf.rows.iter().map(|r| r.cum_payment_in).collect()), (tr_raw("Cumulative Cost"), orange, cf.rows.iter().map(|r| r.cum_cost_out).collect())],
+                &money,
+            );
+        }
+        ReportKind::EarnedValue => {
+            let ev = crate::reports::compute_earned_value(doc, status);
+            pdf.kpis(&[
+                (money(ev.pv), tr_raw("Planned Value (PV)").into()),
+                (money(ev.ev), tr_raw("Earned Value (EV)").into()),
+                (money(ev.ac), tr_raw("Actual Cost (AC)").into()),
+                (format!("{:.2}", ev.spi), tr_raw("SPI").into()),
+                (format!("{:.2}", ev.cpi), tr_raw("CPI").into()),
+                (money(ev.eac), tr_raw("EAC").into()),
+            ]);
+            let labels: Vec<String> = ev.months.iter().map(|d| month_str(*d)).collect();
+            pdf.heading(tr_raw("Earned Value over time"));
+            pdf.line_chart(190.0, &labels, &[(tr_raw("PV (BCWS)"), blue, ev.pvs.clone()), (tr_raw("EV (BCWP)"), green, ev.evs.clone()), (tr_raw("AC (ACWP)"), orange, ev.acs.clone())], &money);
+            pdf.heading(tr_raw("Earned Value by Month"));
+            let rows: Vec<Vec<String>> = ev.months.iter().enumerate().map(|(k, d)| {
+                let pv_v = ev.pvs.get(k).copied().unwrap_or(0.0);
+                let ev_s = ev.evs.get(k).map(|v| money(*v)).unwrap_or_default();
+                let ac_s = ev.acs.get(k).map(|v| money(*v)).unwrap_or_default();
+                vec![month_str(*d), money(pv_v), ev_s, ac_s]
+            }).collect();
+            pdf.table(&[tr_raw("Month"), tr_raw("PV (BCWS)"), tr_raw("EV (BCWP)"), tr_raw("AC (ACWP)")], &[1.4, 1.2, 1.2, 1.2], &[0, 2, 2, 2], &rows);
+        }
+        ReportKind::CashFlow => {
+            let cf = crate::reports::compute_cash_flow(doc, status);
+            if cf.has_payments {
+                pdf.kpis(&[
+                    (money(cf.total_cost), tr_raw("Total Cost").into()),
+                    (money(cf.total_payment_in), tr_raw("Total Payment In").into()),
+                    (money(cf.net_total), tr_raw("Net Cash Flow").into()),
+                    (money(cf.min_cum_net), tr_raw("Peak Cash Deficit").into()),
+                ]);
+            } else {
+                pdf.kpis(&[(money(cf.total_cost), tr_raw("Total Cost").into())]);
+            }
+            let labels: Vec<String> = cf.rows.iter().map(|r| month_str(r.month)).collect();
+            let cost: Vec<f64> = cf.rows.iter().map(|r| r.cost_out).collect();
+            let cum_cost: Vec<f64> = cf.rows.iter().map(|r| r.cum_cost_out).collect();
+            if cf.has_payments {
+                let pin: Vec<f64> = cf.rows.iter().map(|r| r.payment_in).collect();
+                let cum_in: Vec<f64> = cf.rows.iter().map(|r| r.cum_payment_in).collect();
+                pdf.heading(tr_raw("Cash flow by month"));
+                pdf.bar_chart(165.0, &labels, &[(tr_raw("Payment In"), green, pin), (tr_raw("Cost Out"), blue, cost)], &money);
+                pdf.heading(tr_raw("Cumulative Cash Flow"));
+                pdf.line_chart(165.0, &labels, &[(tr_raw("Cumulative Payment In"), green, cum_in), (tr_raw("Cumulative Cost"), orange, cum_cost)], &money);
+                pdf.heading(tr_raw("Monthly Cash Flow Forecast"));
+                let mut rows: Vec<Vec<String>> = cf.rows.iter().map(|r| vec![month_str(r.month), money(r.cost_out), money(r.cum_cost_out), money(r.payment_in), money(r.cum_payment_in), money(r.net), money(r.cum_net)]).collect();
+                rows.push(vec![tr_raw("Total").into(), money(cf.total_cost), money(cf.total_cost), money(cf.total_payment_in), money(cf.total_payment_in), money(cf.net_total), money(cf.net_total)]);
+                pdf.table(
+                    &[tr_raw("Month"), tr_raw("Cost Out"), tr_raw("Cumulative Cost"), tr_raw("Payment In"), tr_raw("Cumulative Payment In"), tr_raw("Net Cash Flow"), tr_raw("Cumulative Net")],
+                    &[1.1, 1.0, 1.1, 1.0, 1.2, 1.0, 1.1],
+                    &[0, 2, 2, 2, 2, 2, 2],
+                    &rows,
+                );
+            } else {
+                pdf.heading(tr_raw("Cost by month"));
+                pdf.bar_chart(170.0, &labels, &[(tr_raw("Cost"), blue, cost)], &money);
+                pdf.heading(tr_raw("Cumulative Cost"));
+                pdf.line_chart(165.0, &labels, &[(tr_raw("Cumulative Cost"), orange, cum_cost)], &money);
+                let mut rows: Vec<Vec<String>> = cf.rows.iter().map(|r| vec![month_str(r.month), money(r.cost_out), money(r.cum_cost_out)]).collect();
+                rows.push(vec![tr_raw("Total").into(), money(cf.total_cost), money(cf.total_cost)]);
+                pdf.table(&[tr_raw("Month"), tr_raw("Cost"), tr_raw("Cumulative Cost")], &[1.4, 1.2, 1.2], &[0, 2, 2], &rows);
+            }
+        }
+        ReportKind::CostOverview => {
+            let lv: Vec<&crate::model::Task> = doc.tasks.iter().filter(|t| !t.is_summary && t.active).collect();
+            let total: f64 = lv.iter().map(|t| t.cost).sum();
+            let actual: f64 = lv.iter().map(|t| t.actual_cost).sum();
+            let rem = (total - actual).max(0.0);
+            let base: f64 = lv.iter().filter_map(|t| t.baseline(0).and_then(|b| b.cost)).sum();
+            pdf.kpis(&[
+                (money(total), tr_raw("Total Cost").into()),
+                (money(actual), tr_raw("Actual Cost").into()),
+                (money(rem), tr_raw("Remaining Cost").into()),
+                (money(base), tr_raw("Baseline Cost").into()),
+                (money(total - base), tr_raw("Cost Variance").into()),
+            ]);
+            let top: Vec<&crate::model::Task> = doc.tasks.iter().filter(|t| t.outline_level == 1 && t.active).take(12).collect();
+            if !top.is_empty() {
+                pdf.heading(tr_raw("Cost by Phase"));
+                let labels: Vec<String> = top.iter().map(|t| t.name.clone()).collect();
+                let vals: Vec<f64> = top.iter().map(|t| t.cost).collect();
+                pdf.bar_chart(180.0, &labels, &[(tr_raw("Cost"), blue, vals)], &money);
+            }
+            pdf.heading(tr_raw("Task Cost Summary"));
+            let rows: Vec<Vec<String>> = doc.tasks.iter().filter(|t| t.active).map(|t| {
+                let bc = t.baseline(0).and_then(|b| b.cost).unwrap_or(0.0);
+                vec![t.name.clone(), format!("{}%", t.percent_complete), money(t.cost), money(t.actual_cost), money(bc), money(t.cost - bc)]
+            }).collect();
+            pdf.table(&[tr_raw("Task Name"), tr_raw("% Complete"), tr_raw("Cost"), tr_raw("Actual Cost"), tr_raw("Baseline Cost"), tr_raw("Cost Variance")], &[2.8, 0.8, 1.1, 1.1, 1.1, 1.1], &[0, 2, 2, 2, 2, 2], &rows);
+        }
+        _ => {
+            let lv: Vec<&crate::model::Task> = doc.tasks.iter().filter(|t| !t.is_summary && t.active).collect();
+            let done = lv.iter().filter(|t| t.percent_complete >= 100).count();
+            let total_cost: f64 = lv.iter().map(|t| t.cost).sum();
+            let avg_pct = if lv.is_empty() { 0.0 } else { lv.iter().map(|t| t.percent_complete as f64).sum::<f64>() / lv.len() as f64 };
+            pdf.kpis(&[
+                (lv.len().to_string(), tr_raw("Tasks ").trim().into()),
+                (done.to_string(), tr_raw("Complete").into()),
+                (pct(avg_pct), tr_raw("% Complete").into()),
+                (money(total_cost), tr_raw("Total Cost").into()),
+            ]);
+            let rows: Vec<Vec<String>> = doc.tasks.iter().filter(|t| t.active).map(|t| {
+                vec![t.name.clone(), app.task_duration_text(t), app.fmt_date(t.start), app.fmt_finish(t.finish), format!("{}%", t.percent_complete), money(t.cost)]
+            }).collect();
+            pdf.table(&[tr_raw("Task Name"), tr_raw("Duration"), tr_raw("Start"), tr_raw("Finish"), tr_raw("% Complete"), tr_raw("Cost")], &[2.8, 0.9, 1.0, 1.0, 0.8, 1.1], &[0, 2, 1, 1, 2, 2], &rows);
+        }
+    }
+
+    pdf.build()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1457,14 +2065,27 @@ mod tests {
         write_xlsx(&path, &data).unwrap();
         let sheets = crate::boq::read_xlsx(&std::fs::read(&path).unwrap()).unwrap();
         let _ = std::fs::remove_file(&path);
-        // Tasks, Resources, Project + S-Curve + Payment Schedule
-        assert!(sheets.len() >= 5, "{:?}", sheets.iter().map(|s| &s.name).collect::<Vec<_>>());
+        // Tasks, Resources, S-Curve, Payment Schedule, Cash Flow, Project
+        assert!(sheets.len() >= 6, "{:?}", sheets.iter().map(|s| &s.name).collect::<Vec<_>>());
         let has_num = |s: &crate::boq::Sheet, v: f64| s.rows.iter().flatten().any(|c| matches!(c, crate::boq::Val::Num(x) if (*x - v).abs() < 1e-6));
         // the task sheet holds fixed costs and the baseline cost
         assert!(sheets.iter().any(|s| has_num(s, 3000.0) && has_num(s, 777.0)));
         // the payment sheet holds the contract value
         assert!(sheets.iter().any(|s| has_num(s, 100_000.0)));
         assert!(sheets.iter().all(|s| !s.name.contains('/')));
+
+        // Vector Report PDF generation for all key report types
+        for kind in [
+            crate::reports::ReportKind::SCurve,
+            crate::reports::ReportKind::Payments,
+            crate::reports::ReportKind::EarnedValue,
+            crate::reports::ReportKind::CashFlow,
+            crate::reports::ReportKind::CostOverview,
+        ] {
+            let bytes = report_pdf_bytes(&app, kind);
+            assert!(bytes.starts_with(b"%PDF-1.4"), "{kind:?} header");
+            assert!(bytes.len() > 1000, "{kind:?} non-empty");
+        }
     }
 
     #[test]

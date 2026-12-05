@@ -209,6 +209,8 @@ pub enum Dialog {
     ConfirmSave,
     /// At start: projects auto-saved by a session that closed unexpectedly
     Recovery(Vec<crate::recovery::RecoveryMeta>),
+    /// Ctrl+K quick command palette (query, selected index)
+    CommandPalette(String, usize),
     /// Project > Import BOQ
     Boq(crate::boq::BoqState),
     /// Project > Payment Schedule
@@ -2302,24 +2304,42 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             let mut close = false;
             crate::theme::modal(egui::Id::unique("find")).show(ctx, |ui| {
                 crate::theme::dialog_spacing(ui);
-                ui.set_width(380.0);
-                ui.label(RichText::new(tr("Find")).strong().size(14.0));
+                ui.set_width(430.0);
+                ui.label(RichText::new(tr("Find and Replace")).strong().size(14.0));
                 ui.add_space(6.0);
-                ui.horizontal(|ui| {
+                egui::Grid::new("find_replace_grid").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
                     ui.label(tr("Find what:"));
-                    let r = ui.add(egui::TextEdit::singleline(&mut app.find_text).desired_width(240.0));
-                    r.request_focus();
+                    let r = ui.add(egui::TextEdit::singleline(&mut app.find_text).desired_width(280.0));
+                    if ctx.memory(|m| m.focused().is_none()) {
+                        r.request_focus();
+                    }
                     if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                         app.find_next();
                     }
+                    ui.end_row();
+                    ui.label(tr("Replace with:"));
+                    let r2 = ui.add(egui::TextEdit::singleline(&mut app.replace_text).desired_width(280.0));
+                    if r2.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        app.replace_current();
+                    }
+                    ui.end_row();
                 });
-                ui.label(RichText::new(tr("Look in field: Name")).small().color(theme::TEXT_DIM));
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut app.find_case, tr("Match case"));
+                    ui.checkbox(&mut app.find_in_notes, tr("Also search in Notes"));
+                });
                 ui.add_space(8.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add(egui::Button::new(tr("Close")).min_size(Vec2::new(80.0, 26.0))).clicked() {
+                    if ui.add(egui::Button::new(tr("Close")).min_size(Vec2::new(72.0, 26.0))).clicked() {
                         close = true;
                     }
-                    if ui.add(egui::Button::new(tr("Find Next")).min_size(Vec2::new(80.0, 26.0))).clicked() {
+                    if ui.add(egui::Button::new(tr("Replace All")).min_size(Vec2::new(88.0, 26.0))).clicked() {
+                        app.replace_all();
+                    }
+                    if ui.add(egui::Button::new(tr("Replace")).min_size(Vec2::new(76.0, 26.0))).clicked() {
+                        app.replace_current();
+                    }
+                    if ui.add(egui::Button::new(RichText::new(tr("Find Next")).strong()).min_size(Vec2::new(82.0, 26.0))).clicked() {
                         app.find_next();
                     }
                 });
@@ -2330,6 +2350,138 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 next = Some(Dialog::Find);
             } else {
                 keep = false;
+            }
+        }
+        Dialog::CommandPalette(mut query, mut sel) => {
+            use crate::reports::ReportKind;
+            use crate::ribbon::Cmd;
+            // (English label, category, action)
+            enum PalAct {
+                Cmd(Cmd),
+                View(crate::app::View),
+                Report(ReportKind),
+                ExportReportPdf,
+                ToggleDark,
+            }
+            let items: Vec<(&'static str, &'static str, PalAct)> = vec![
+                ("Gantt Chart", "View", PalAct::View(crate::app::View::Gantt)),
+                ("Tracking Gantt", "View", PalAct::View(crate::app::View::TrackingGantt)),
+                ("Task Sheet", "View", PalAct::View(crate::app::View::TaskSheet)),
+                ("Resource Sheet", "View", PalAct::View(crate::app::View::ResourceSheet)),
+                ("Task Usage", "View", PalAct::View(crate::app::View::TaskUsage)),
+                ("Resource Usage", "View", PalAct::View(crate::app::View::ResourceUsage)),
+                ("Network Diagram", "View", PalAct::View(crate::app::View::NetworkDiagram)),
+                ("Calendar", "View", PalAct::View(crate::app::View::Calendar)),
+                ("Task Board", "View", PalAct::View(crate::app::View::TaskBoard)),
+                ("S-Curve", "Report", PalAct::Report(ReportKind::SCurve)),
+                ("Payment Schedule", "Report", PalAct::Report(ReportKind::Payments)),
+                ("Cash Flow", "Report", PalAct::Report(ReportKind::CashFlow)),
+                ("Earned Value Report", "Report", PalAct::Report(ReportKind::EarnedValue)),
+                ("Cost Overview", "Report", PalAct::Report(ReportKind::CostOverview)),
+                ("Project Overview", "Report", PalAct::Report(ReportKind::ProjectOverview)),
+                ("Critical Tasks", "Report", PalAct::Report(ReportKind::CriticalTasks)),
+                ("Late Tasks", "Report", PalAct::Report(ReportKind::LateTasks)),
+                ("Milestone Report", "Report", PalAct::Report(ReportKind::MilestoneReport)),
+                ("Find and Replace", "Edit", PalAct::Cmd(Cmd::Find)),
+                ("Insert Task", "Task", PalAct::Cmd(Cmd::InsertTask)),
+                ("Insert Milestone", "Task", PalAct::Cmd(Cmd::InsertMilestone)),
+                ("Set Baseline", "Project", PalAct::Cmd(Cmd::SetBaseline)),
+                ("Update Project", "Project", PalAct::Cmd(Cmd::UpdateProject)),
+                ("Import BOQ", "Project", PalAct::Cmd(Cmd::ImportBoq)),
+                ("Payment Schedule...", "Project", PalAct::Cmd(Cmd::Payments)),
+                ("Level All", "Resource", PalAct::Cmd(Cmd::LevelAll)),
+                ("Export Excel (.xlsx)", "Export", PalAct::Cmd(Cmd::Export("xlsx"))),
+                ("Export PDF (Gantt)", "Export", PalAct::Cmd(Cmd::Export("pdf"))),
+                ("Export Report PDF", "Export", PalAct::ExportReportPdf),
+                ("Zoom In", "View", PalAct::Cmd(Cmd::ZoomIn)),
+                ("Zoom Out", "View", PalAct::Cmd(Cmd::ZoomOut)),
+                ("Entire Project", "View", PalAct::Cmd(Cmd::EntireProject)),
+                ("Toggle Dark Mode", "Settings", PalAct::ToggleDark),
+                ("Options", "Settings", PalAct::Cmd(Cmd::Options(0))),
+                ("Save", "File", PalAct::Cmd(Cmd::Save)),
+                ("Open", "File", PalAct::Cmd(Cmd::Open)),
+            ];
+            let q = query.trim().to_lowercase();
+            let matches: Vec<usize> = items
+                .iter()
+                .enumerate()
+                .filter(|(_, (en, cat, _))| {
+                    if q.is_empty() {
+                        return true;
+                    }
+                    let th = tr(en).to_lowercase();
+                    let th_raw = crate::i18n::tr_raw(en).to_lowercase();
+                    en.to_lowercase().contains(&q) || cat.to_lowercase().contains(&q) || th.contains(&q) || th_raw.contains(&q)
+                })
+                .map(|(i, _)| i)
+                .collect();
+            if sel >= matches.len() {
+                sel = matches.len().saturating_sub(1);
+            }
+            if ctx.input(|i| i.key_pressed(egui::Key::ArrowDown)) && !matches.is_empty() {
+                sel = (sel + 1) % matches.len();
+            }
+            if ctx.input(|i| i.key_pressed(egui::Key::ArrowUp)) && !matches.is_empty() {
+                sel = if sel == 0 { matches.len() - 1 } else { sel - 1 };
+            }
+            let mut chosen: Option<usize> = None;
+            let mut close = false;
+            crate::theme::modal(egui::Id::unique("cmd_palette")).show(ctx, |ui| {
+                crate::theme::dialog_spacing(ui);
+                ui.set_width(480.0);
+                ui.label(RichText::new(tr("Command Palette")).strong().size(14.0));
+                let r = ui.add(egui::TextEdit::singleline(&mut query).hint_text(tr("Type a command, view, or report...")).desired_width(460.0));
+                r.request_focus();
+                if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    if let Some(&idx) = matches.get(sel) {
+                        chosen = Some(idx);
+                    }
+                }
+                ui.add_space(6.0);
+                egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                    if matches.is_empty() {
+                        ui.label(RichText::new(tr("No matching commands.")).color(theme::text_dim()));
+                    }
+                    for (pos, &idx) in matches.iter().enumerate() {
+                        let (en, cat, _) = &items[idx];
+                        let selected = pos == sel;
+                        let label = format!("[{}]  {}", tr(cat), tr(en));
+                        let resp = ui.selectable_label(selected, label);
+                        if resp.clicked() {
+                            chosen = Some(idx);
+                        }
+                    }
+                });
+                ui.add_space(4.0);
+                ui.label(RichText::new("↑↓  Enter  Esc").small().color(theme::text_dim()));
+            });
+            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                close = true;
+            }
+            if let Some(idx) = chosen {
+                keep = false;
+                match &items[idx].2 {
+                    PalAct::Cmd(c) => crate::ribbon::run(app, ctx, c.clone()),
+                    PalAct::View(v) => {
+                        app.backstage = None;
+                        app.view = *v;
+                    }
+                    PalAct::Report(rk) => {
+                        app.backstage = None;
+                        app.view = crate::app::View::Report;
+                        app.report = *rk;
+                    }
+                    PalAct::ExportReportPdf => app.cmd_export_report_pdf(app.report),
+                    PalAct::ToggleDark => {
+                        app.settings.dark_mode = !app.settings.dark_mode;
+                        app.settings.save();
+                        crate::theme::apply_theme(ctx, app.settings.dark_mode);
+                    }
+                }
+            } else if close {
+                keep = false;
+            } else {
+                next = Some(Dialog::CommandPalette(query, sel));
             }
         }
         Dialog::Zoom(mut st) => {

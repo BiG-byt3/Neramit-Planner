@@ -1373,9 +1373,12 @@ pub fn show_options(app: &mut App, ctx: &egui::Context, mut st: OptionsState) ->
                             ui.add(egui::TextEdit::singleline(&mut st.settings.initials).desired_width(60.0));
                             ui.end_row();
                             ui.label(tr("Theme:"));
-                            let mut t = if st.settings.classic_ui { 0u8 } else { 1 };
-                            pick(ui, "opt_theme", &mut t, &[0u8, 1], |v| ["Classic", "Modern"][v as usize].to_string(), 240.0);
-                            st.settings.classic_ui = t == 0;
+                            ui.horizontal(|ui| {
+                                let mut t = if st.settings.classic_ui { 0u8 } else { 1 };
+                                pick(ui, "opt_theme", &mut t, &[0u8, 1], |v| ["Classic", "Modern"][v as usize].to_string(), 160.0);
+                                st.settings.classic_ui = t == 0;
+                                ui.checkbox(&mut st.settings.dark_mode, tr("Dark mode"));
+                            });
                             ui.end_row();
                         });
                         section(ui, "File types");
@@ -1497,6 +1500,7 @@ pub fn show_options(app: &mut App, ctx: &egui::Context, mut st: OptionsState) ->
                         });
                         ui.checkbox(&mut st.settings.show_status_bar, tr("Show status bar"));
                         ui.checkbox(&mut st.settings.screentips, tr("Show project screentips"));
+                        ui.checkbox(&mut st.settings.dark_mode, tr("Dark mode"));
                         section(ui, "Display options for this project");
                         egui::Grid::new("opt_labels").num_columns(6).spacing([8.0, 6.0]).show(ui, |ui| {
                             let choices: [&[&str]; 6] = [&["m", "min", "minute"], &["h", "hr", "hour"], &["d", "dy", "day"], &["w", "wk", "week"], &["mo", "mon", "month"], &["y", "yr", "year"]];

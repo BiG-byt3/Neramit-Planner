@@ -161,6 +161,11 @@ impl Server {
             "import_boq" => self.change(a, import_boq),
             "payment_schedule" => Ok(payment_schedule(&self.doc(a)?.app)),
             "set_payment_schedule" => self.change(a, set_payment_schedule),
+            "s_curve_report" => s_curve_report(&self.doc(a)?.app, a),
+            "earned_value_report" => earned_value_report(&self.doc(a)?.app, a),
+            "cash_flow_report" => cash_flow_report(&self.doc(a)?.app, a),
+            "export_xlsx" => self.export_xlsx(a),
+            "export_pdf" => self.export_pdf(a),
             "undo" => self.undo(a),
             "save" => self.save(a),
             "export" => self.export(a),
@@ -377,6 +382,43 @@ impl Server {
             return Err(e);
         }
         Ok(json!({ "exported": path.display().to_string() }))
+    }
+
+    fn export_xlsx(&mut self, a: &Value) -> Result<Value, String> {
+        let mut path = PathBuf::from(req_str(a, "path")?);
+        if ext_of(&path) != "xlsx" {
+            path.set_extension("xlsx");
+        }
+        let overwrite = opt_bool(a, "overwrite")?.unwrap_or(false);
+        if path.exists() && !overwrite {
+            return Err(format!("{} already exists: pass overwrite: true to replace it.", path.display()));
+        }
+        let d = self.doc(a)?;
+        crate::export::write_xlsx(&path, &d.app.export_data(false))?;
+        Ok(json!({ "exported": path.display().to_string(), "format": "xlsx", "tasks": d.app.doc.tasks.len() }))
+    }
+
+    fn export_pdf(&mut self, a: &Value) -> Result<Value, String> {
+        let mut path = PathBuf::from(req_str(a, "path")?);
+        if ext_of(&path) != "pdf" {
+            path.set_extension("pdf");
+        }
+        let overwrite = opt_bool(a, "overwrite")?.unwrap_or(false);
+        if path.exists() && !overwrite {
+            return Err(format!("{} already exists: pass overwrite: true to replace it.", path.display()));
+        }
+        let report = opt_str(a, "report")?.unwrap_or("gantt");
+        let d = self.doc(a)?;
+        match report {
+            "gantt" | "" => crate::export::write_pdf(&path, &d.app.export_data(true))?,
+            "s_curve" => crate::export::write_report_pdf(&path, &d.app, crate::reports::ReportKind::SCurve)?,
+            "payments" => crate::export::write_report_pdf(&path, &d.app, crate::reports::ReportKind::Payments)?,
+            "earned_value" => crate::export::write_report_pdf(&path, &d.app, crate::reports::ReportKind::EarnedValue)?,
+            "cash_flow" => crate::export::write_report_pdf(&path, &d.app, crate::reports::ReportKind::CashFlow)?,
+            "cost_overview" => crate::export::write_report_pdf(&path, &d.app, crate::reports::ReportKind::CostOverview)?,
+            other => return Err(format!("Unknown report '{other}'. Expected: gantt, s_curve, payments, earned_value, cash_flow, cost_overview")),
+        }
+        Ok(json!({ "exported": path.display().to_string(), "format": "pdf", "report": report }))
     }
 }
 
@@ -804,6 +846,122 @@ fn payment_schedule(app: &App) -> Value {
     })
 }
 
+fn s_curve_report(app: &App, a: &Value) -> Result<Value, String> {
+    let status = opt_date(a, "status_date")?.unwrap_or_else(|| app.doc.status_date.unwrap_or_else(|| chrono::Local::now().date_naive()));
+    let basis = match opt_str(a, "basis")?.unwrap_or("auto") {
+        "auto" => 0,
+        "cost" => 1,
+        "work" => 2,
+        "duration" => 3,
+        other => return Err(format!("Unknown basis '{other}'. Expected: auto, cost, work, duration")),
+    };
+    let baseline = opt_u64(a, "baseline")?.unwrap_or(0).min(10) as u8;
+    let sc = crate::scurve::compute(&app.doc, status, basis, baseline);
+    let periods: Vec<Value> = (1..sc.ends.len())
+        .map(|k| {
+            let p_cum = sc.plan[k];
+            let p_per = p_cum - sc.plan[k - 1];
+            let a_cum = sc.actual.get(k).copied();
+            let a_per = a_cum.map(|v| v - sc.actual[k - 1]);
+            json!({
+                "end_date": (sc.ends[k] - chrono::Duration::days(1)).format("%Y-%m-%d").to_string(),
+                "planned_pct": (p_per * 100.0).round() / 100.0,
+                "planned_cum_pct": (p_cum * 100.0).round() / 100.0,
+                "actual_pct": a_per.map(|v| (v * 100.0).round() / 100.0),
+                "actual_cum_pct": a_cum.map(|v| (v * 100.0).round() / 100.0),
+                "variance_pct": a_cum.map(|v| ((v - p_cum) * 100.0).round() / 100.0),
+            })
+        })
+        .collect();
+    let phases: Vec<Value> = sc
+        .groups
+        .iter()
+        .map(|g| {
+            json!({
+                "name": g.name,
+                "weight_pct": (g.weight * 100.0).round() / 100.0,
+                "planned_pct": (g.plan * 100.0).round() / 100.0,
+                "actual_pct": (g.actual * 100.0).round() / 100.0,
+                "variance_pct": ((g.actual - g.plan) * 100.0).round() / 100.0,
+            })
+        })
+        .collect();
+    Ok(json!({
+        "status_date": status.format("%Y-%m-%d").to_string(),
+        "basis": sc.basis.label(),
+        "weekly": sc.weekly,
+        "planned_at_status_pct": (sc.plan_at_status * 100.0).round() / 100.0,
+        "actual_at_status_pct": (sc.actual_at_status * 100.0).round() / 100.0,
+        "variance_pct": ((sc.actual_at_status - sc.plan_at_status) * 100.0).round() / 100.0,
+        "periods": periods,
+        "phases": phases,
+    }))
+}
+
+fn earned_value_report(app: &App, a: &Value) -> Result<Value, String> {
+    let status = opt_date(a, "status_date")?.unwrap_or_else(|| app.doc.status_date.unwrap_or_else(|| chrono::Local::now().date_naive()));
+    let has_baseline = app.doc.tasks.iter().any(|t| !t.is_summary && t.active && t.baseline(0).is_some());
+    let ev = crate::reports::compute_earned_value(&app.doc, status);
+    let r2 = |v: f64| (v * 100.0).round() / 100.0;
+    let months: Vec<Value> = ev
+        .months
+        .iter()
+        .enumerate()
+        .map(|(k, d)| {
+            json!({
+                "month": d.format("%Y-%m").to_string(),
+                "pv": r2(ev.pvs.get(k).copied().unwrap_or(0.0)),
+                "ev": ev.evs.get(k).map(|v| r2(*v)),
+                "ac": ev.acs.get(k).map(|v| r2(*v)),
+            })
+        })
+        .collect();
+    Ok(json!({
+        "status_date": status.format("%Y-%m-%d").to_string(),
+        "has_baseline": has_baseline,
+        "pv": r2(ev.pv),
+        "ev": r2(ev.ev),
+        "ac": r2(ev.ac),
+        "bac": r2(ev.bac),
+        "sv": r2(ev.ev - ev.pv),
+        "cv": r2(ev.ev - ev.ac),
+        "spi": r2(ev.spi),
+        "cpi": r2(ev.cpi),
+        "eac": r2(ev.eac),
+        "months": months,
+    }))
+}
+
+fn cash_flow_report(app: &App, a: &Value) -> Result<Value, String> {
+    let status = opt_date(a, "status_date")?.unwrap_or_else(|| app.doc.status_date.unwrap_or_else(|| chrono::Local::now().date_naive()));
+    let cf = crate::reports::compute_cash_flow(&app.doc, status);
+    let r2 = |v: f64| (v * 100.0).round() / 100.0;
+    let months: Vec<Value> = cf
+        .rows
+        .iter()
+        .map(|r| {
+            json!({
+                "month": r.month.format("%Y-%m").to_string(),
+                "cost_out": r2(r.cost_out),
+                "cum_cost_out": r2(r.cum_cost_out),
+                "payment_in": r2(r.payment_in),
+                "cum_payment_in": r2(r.cum_payment_in),
+                "net": r2(r.net),
+                "cum_net": r2(r.cum_net),
+            })
+        })
+        .collect();
+    Ok(json!({
+        "status_date": status.format("%Y-%m-%d").to_string(),
+        "has_payments": cf.has_payments,
+        "total_cost": r2(cf.total_cost),
+        "total_payment_in": r2(cf.total_payment_in),
+        "net_total": r2(cf.net_total),
+        "peak_cash_deficit": r2(cf.min_cum_net),
+        "months": months,
+    }))
+}
+
 fn set_payment_schedule(app: &mut App, a: &Value) -> Result<Value, String> {
     let plan = &mut app.doc.payments;
     if let Some(v) = opt_f64(a, "contract_value")? {
@@ -928,6 +1086,9 @@ fn apply_fields(app: &mut App, i: usize, f: &Value, with_links: bool) -> Result<
     }
     if let Some(n) = get("notes")? {
         app.doc.tasks[i].notes = n;
+    }
+    if let Some(fc) = o.get("fixed_cost").and_then(Value::as_f64) {
+        app.doc.tasks[i].fixed_cost = fc.max(0.0);
     }
     if let Some(v) = o.get("active") {
         app.doc.tasks[i].active = v.as_bool().ok_or("active is true or false")?;
@@ -1426,6 +1587,26 @@ fn tools() -> Vec<Value> {
             "path": { "type": "string", "description": "File ending in .pdf, .xlsx, .csv or .xml" },
             "overwrite": { "type": "boolean" },
         }), &["path"], false),
+        tool("s_curve_report", "S-Curve report", "Cumulative planned vs actual progress (S-Curve) by period and by phase, weighted by cost, work or duration.", json!({
+            "status_date": { "type": "string", "description": "YYYY-MM-DD (defaults to project status date)" },
+            "basis": { "type": "string", "enum": ["auto", "cost", "work", "duration"], "default": "auto" },
+            "baseline": { "type": "integer", "minimum": 0, "maximum": 10, "default": 0 },
+        }), &[], true),
+        tool("earned_value_report", "Earned value report", "Earned Value KPIs (PV, EV, AC, BAC, SV, CV, SPI, CPI, EAC) and monthly cumulative curves.", json!({
+            "status_date": { "type": "string", "description": "YYYY-MM-DD (defaults to project status date)" },
+        }), &[], true),
+        tool("cash_flow_report", "Cash flow forecast", "Monthly cash flow forecast: cost outflow, payment inflow, net cash flow, cumulative net, and peak cash deficit.", json!({
+            "status_date": { "type": "string", "description": "YYYY-MM-DD (defaults to project status date)" },
+        }), &[], true),
+        tool("export_xlsx", "Export Excel workbook", "Write an Excel (.xlsx) workbook with Tasks (including Cost & Baseline), Resources, S-Curve, Payment Schedule, Cash Flow, and Project sheets.", json!({
+            "path": { "type": "string", "description": "Output .xlsx file path" },
+            "overwrite": { "type": "boolean" },
+        }), &["path"], false),
+        tool("export_pdf", "Export PDF", "Write a vector PDF of either the Gantt chart or a report (s_curve, payments, earned_value, cash_flow, cost_overview).", json!({
+            "path": { "type": "string", "description": "Output .pdf file path" },
+            "report": { "type": "string", "enum": ["gantt", "s_curve", "payments", "earned_value", "cash_flow", "cost_overview"], "default": "gantt" },
+            "overwrite": { "type": "boolean" },
+        }), &["path"], false),
     ]
 }
 
@@ -1527,6 +1708,41 @@ mod tests {
         let v = call(&mut s, "open_project", json!({ "path": path.display().to_string() }));
         assert_eq!(v["tasks"], 4);
         assert_eq!(v["title"], "อาคาร A");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn report_and_export_tools() {
+        let mut s = server();
+        call(&mut s, "new_project", json!({ "title": "Tower B", "start": "2026-04-01" }));
+        call(
+            &mut s,
+            "add_tasks",
+            json!({ "tasks": [
+                { "name": "Excavation", "duration": "10d", "fixed_cost": 50000.0, "percent_complete": 100 },
+                { "name": "Structure", "duration": "20d", "fixed_cost": 150000.0, "percent_complete": 50 },
+            ] }),
+        );
+        call(&mut s, "link_tasks", json!({ "links": [{ "from": 1, "to": 2 }] }));
+        call(&mut s, "set_baseline", json!({ "number": 0 }));
+        let sc = call(&mut s, "s_curve_report", json!({ "status_date": "2026-04-20", "basis": "cost" }));
+        assert!(sc["periods"].as_array().unwrap().len() >= 1);
+        let ev = call(&mut s, "earned_value_report", json!({ "status_date": "2026-04-20" }));
+        assert_eq!(ev["has_baseline"], json!(true));
+        assert!(ev["bac"].as_f64().unwrap() > 199_000.0);
+        let cf = call(&mut s, "cash_flow_report", json!({ "status_date": "2026-04-20" }));
+        assert!(cf["total_cost"].as_f64().unwrap() > 199_000.0);
+
+        let dir = std::env::temp_dir().join(format!("neramit-mcp-rep-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let xl = dir.join("out.xlsx");
+        let pdf = dir.join("scurve.pdf");
+        let vx = call(&mut s, "export_xlsx", json!({ "path": xl.display().to_string(), "overwrite": true }));
+        assert_eq!(vx["format"], "xlsx");
+        assert!(xl.exists());
+        let vp = call(&mut s, "export_pdf", json!({ "path": pdf.display().to_string(), "report": "s_curve", "overwrite": true }));
+        assert_eq!(vp["report"], "s_curve");
+        assert!(std::fs::read(&pdf).unwrap().starts_with(b"%PDF-1.4"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

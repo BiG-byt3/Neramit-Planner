@@ -873,6 +873,9 @@ pub struct App {
     pub bar_drag: Option<BarDrag>,
     pub scroll_to_row: Option<usize>,
     pub find_text: String,
+    pub replace_text: String,
+    pub find_in_notes: bool,
+    pub find_case: bool,
     pub recent: Vec<PathBuf>,
     pub favorites: Vec<PathBuf>,
     /// Home page list: false = Recent, true = Favorites
@@ -1020,6 +1023,9 @@ impl App {
             bar_drag: None,
             scroll_to_row: None,
             find_text: String::new(),
+            replace_text: String::new(),
+            find_in_notes: false,
+            find_case: false,
             recent,
             favorites,
             home_favorites: false,
@@ -3230,22 +3236,138 @@ impl App {
         self.recalc();
     }
 
-    pub fn find_next(&mut self) {
-        let needle = self.find_text.to_lowercase();
+    fn str_contains(hay: &str, needle: &str, match_case: bool) -> bool {
+        if match_case {
+            hay.contains(needle)
+        } else {
+            hay.to_lowercase().contains(&needle.to_lowercase())
+        }
+    }
+
+    fn str_replace(hay: &str, needle: &str, repl: &str, match_case: bool) -> (String, usize) {
         if needle.is_empty() {
-            return;
+            return (hay.to_string(), 0);
+        }
+        if match_case {
+            let count = hay.matches(needle).count();
+            return (hay.replace(needle, repl), count);
+        }
+        let low_hay = hay.to_lowercase();
+        let low_needle = needle.to_lowercase();
+        if !low_hay.contains(&low_needle) {
+            return (hay.to_string(), 0);
+        }
+        // Safe char-index replacement when case-insensitive (handles Unicode / Thai cleanly)
+        let mut out = String::with_capacity(hay.len());
+        let mut count = 0;
+        let hay_chars: Vec<char> = hay.chars().collect();
+        let needle_low_chars: Vec<char> = low_needle.chars().collect();
+        let nlen = needle_low_chars.len();
+        let mut i = 0;
+        while i < hay_chars.len() {
+            if i + nlen <= hay_chars.len() {
+                let slice: String = hay_chars[i..i + nlen].iter().collect();
+                if slice.to_lowercase() == low_needle {
+                    out.push_str(repl);
+                    i += nlen;
+                    count += 1;
+                    continue;
+                }
+            }
+            out.push(hay_chars[i]);
+            i += 1;
+        }
+        (out, count)
+    }
+
+    pub fn find_next(&mut self) -> bool {
+        if self.find_text.is_empty() || self.doc.tasks.is_empty() {
+            return false;
         }
         let start = self.current_task().map(|i| i + 1).unwrap_or(0);
         let n = self.doc.tasks.len();
         for k in 0..n {
             let i = (start + k) % n;
-            if self.doc.tasks[i].name.to_lowercase().contains(&needle) {
+            let hit = Self::str_contains(&self.doc.tasks[i].name, &self.find_text, self.find_case)
+                || (self.find_in_notes && Self::str_contains(&self.doc.tasks[i].notes, &self.find_text, self.find_case));
+            if hit {
                 self.select_task(i);
                 self.status = format!("Found: {}", self.doc.tasks[i].name);
-                return;
+                return true;
             }
         }
         self.show_error(format!("The search item '{}' was not found.", self.find_text));
+        false
+    }
+
+    /// Replace occurrences in the currently selected task (or find the next match first).
+    pub fn replace_current(&mut self) -> usize {
+        if self.find_text.is_empty() || self.doc.tasks.is_empty() {
+            return 0;
+        }
+        let idx = match self.current_task() {
+            Some(i)
+                if Self::str_contains(&self.doc.tasks[i].name, &self.find_text, self.find_case)
+                    || (self.find_in_notes && Self::str_contains(&self.doc.tasks[i].notes, &self.find_text, self.find_case)) =>
+            {
+                i
+            }
+            _ => {
+                if !self.find_next() {
+                    return 0;
+                }
+                match self.current_task() {
+                    Some(i) => i,
+                    None => return 0,
+                }
+            }
+        };
+        let (new_name, c1) = Self::str_replace(&self.doc.tasks[idx].name, &self.find_text, &self.replace_text, self.find_case);
+        let (new_notes, c2) = if self.find_in_notes {
+            Self::str_replace(&self.doc.tasks[idx].notes, &self.find_text, &self.replace_text, self.find_case)
+        } else {
+            (self.doc.tasks[idx].notes.clone(), 0)
+        };
+        let total = c1 + c2;
+        if total > 0 {
+            self.checkpoint();
+            self.doc.tasks[idx].name = new_name;
+            self.doc.tasks[idx].notes = new_notes;
+            self.status = crate::i18n::trf("Replaced {} occurrence(s)", &[&total.to_string()]);
+        }
+        total
+    }
+
+    /// Replace all occurrences across every task (Name, and optionally Notes) in one Undo step.
+    pub fn replace_all(&mut self) -> usize {
+        if self.find_text.is_empty() {
+            return 0;
+        }
+        let mut updates: Vec<(usize, String, String)> = Vec::new();
+        let mut total = 0usize;
+        for (i, t) in self.doc.tasks.iter().enumerate() {
+            let (nn, c1) = Self::str_replace(&t.name, &self.find_text, &self.replace_text, self.find_case);
+            let (nt, c2) = if self.find_in_notes {
+                Self::str_replace(&t.notes, &self.find_text, &self.replace_text, self.find_case)
+            } else {
+                (t.notes.clone(), 0)
+            };
+            if c1 + c2 > 0 {
+                total += c1 + c2;
+                updates.push((i, nn, nt));
+            }
+        }
+        if total > 0 {
+            self.checkpoint();
+            for (i, nn, nt) in updates {
+                self.doc.tasks[i].name = nn;
+                self.doc.tasks[i].notes = nt;
+            }
+            self.status = crate::i18n::trf("Replaced {} occurrence(s)", &[&total.to_string()]);
+        } else {
+            self.show_error(format!("The search item '{}' was not found.", self.find_text));
+        }
+        total
     }
 
     // ------------------------------------------------------------ cells
@@ -4474,6 +4596,27 @@ impl App {
         }
     }
 
+    /// Export a report (S-Curve, Payment Schedule, Earned Value, Cash Flow, ...) as a PDF with charts and tables.
+    pub fn cmd_export_report_pdf(&mut self, kind: crate::reports::ReportKind) {
+        self.commit_edit();
+        let stem = self.path.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Project1".into());
+        let tag = kind.label().replace(['/', '\\', ' '], "-");
+        if let Some(p) = rfd::FileDialog::new()
+            .set_title("Export Report PDF")
+            .set_file_name(format!("{stem}-{tag}.pdf"))
+            .add_filter("PDF Files (*.pdf)", &["pdf"])
+            .save_file()
+        {
+            match crate::export::write_report_pdf(&p, self, kind) {
+                Ok(()) => {
+                    self.status = crate::i18n::trf("Exported {}", &[&p.display().to_string()]);
+                    let _ = std::process::Command::new("explorer").arg(&p).spawn();
+                }
+                Err(e) => self.show_error(e),
+            }
+        }
+    }
+
     /// Write an export (PDF, Excel, CSV or XML) without changing the open document's path.
     pub fn export_to(&mut self, p: &std::path::Path) {
         let ext = p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
@@ -4757,6 +4900,9 @@ pub struct UserSettings {
     /// Options > Advanced: minutes between auto-saved recovery copies (0 = off)
     #[serde(default = "default_autosave")]
     pub autosave_minutes: u8,
+    /// Options > Display / General: Dark Mode
+    #[serde(default)]
+    pub dark_mode: bool,
 }
 
 fn default_date_format() -> u8 {
@@ -4790,6 +4936,7 @@ impl Default for UserSettings {
             default_view: 0,
             auto_calculate: true,
             autosave_minutes: 3,
+            dark_mode: false,
         }
     }
 }
@@ -5120,6 +5267,26 @@ mod tests {
         assert_eq!(app.cell_text(3, TCol::Predecessors), "3");
         app.doc.tasks.remove(0);
         assert_eq!(app.cell_text(2, TCol::Predecessors), "2");
+    }
+
+    #[test]
+    fn find_and_replace_works() {
+        let mut app = app_with(&[(480, 1), (480, 1), (480, 1)]);
+        app.doc.tasks[0].name = "Floor 1 Concrete".into();
+        app.doc.tasks[1].name = "floor 1 Steel".into();
+        app.doc.tasks[2].name = "Roof".into();
+        app.doc.tasks[2].notes = "Check Floor 1 slab".into();
+        app.find_text = "floor 1".into();
+        app.replace_text = "Floor 2".into();
+        app.find_case = false;
+        app.find_in_notes = true;
+        let n = app.replace_all();
+        assert_eq!(n, 3);
+        assert_eq!(app.doc.tasks[0].name, "Floor 2 Concrete");
+        assert_eq!(app.doc.tasks[1].name, "Floor 2 Steel");
+        assert_eq!(app.doc.tasks[2].notes, "Check Floor 2 slab");
+        app.undo();
+        assert_eq!(app.doc.tasks[0].name, "Floor 1 Concrete");
     }
 }
 

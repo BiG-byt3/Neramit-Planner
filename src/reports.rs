@@ -85,16 +85,23 @@ const BLUE: Color32 = Color32::from_rgb(0x44, 0x72, 0xC4);
 const GREY: Color32 = Color32::from_rgb(0xA5, 0xA5, 0xA5);
 
 pub fn report_view(app: &mut App, ui: &mut Ui, area: Rect) {
-    ui.painter().rect_filled(area, 0.0, Color32::WHITE);
+    ui.painter().rect_filled(area, 0.0, theme::bg());
     let kind = app.report;
     let mut jump: Option<u32> = None;
+    let mut do_export_pdf = false;
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area.shrink2(Vec2::new(24.0, 12.0))).layout(egui::Layout::top_down(egui::Align::LEFT)));
     egui::ScrollArea::both().id_salt(("report", kind as u8)).auto_shrink([false, false]).show(&mut child, |ui| {
         ui.add_space(6.0);
         let title = if crate::i18n::is_thai() { tr(kind.label()).to_string() } else { kind.label().to_uppercase() };
-        ui.label(RichText::new(title).size(26.0).color(theme::GREEN));
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(title).size(26.0).color(theme::accent()));
+            ui.add_space(12.0);
+            if ui.button(tr("Export PDF")).clicked() {
+                do_export_pdf = true;
+            }
+        });
         let title = if app.doc.title.trim().is_empty() { String::new() } else { crate::thai::shape(&app.doc.title).to_string() };
-        ui.label(RichText::new(format!("{title}   {} - {}", app.fmt_date(app.doc.start), app.fmt_finish(app.doc.finish_date()))).color(theme::TEXT_DIM));
+        ui.label(RichText::new(format!("{title}   {} - {}", app.fmt_date(app.doc.start), app.fmt_finish(app.doc.finish_date()))).color(theme::text_dim()));
         ui.add_space(10.0);
         jump = match kind {
             ReportKind::ProjectOverview => project_overview(app, ui),
@@ -154,6 +161,9 @@ pub fn report_view(app: &mut App, ui: &mut Ui, area: Rect) {
         };
         ui.add_space(30.0);
     });
+    if do_export_pdf {
+        app.cmd_export_report_pdf(kind);
+    }
     if let Some(uid) = jump {
         app.jump_to_task_uid(uid);
     }
@@ -163,12 +173,12 @@ pub fn report_view(app: &mut App, ui: &mut Ui, area: Rect) {
 
 fn heading(ui: &mut Ui, s: &str) {
     ui.add_space(12.0);
-    ui.label(RichText::new(tr(s)).size(16.0).strong().color(theme::TEXT));
+    ui.label(RichText::new(tr(s)).size(16.0).strong().color(theme::text_color()));
     ui.add_space(4.0);
 }
 
 fn note(ui: &mut Ui, s: &str) {
-    ui.label(RichText::new(tr(s)).color(theme::TEXT_DIM));
+    ui.label(RichText::new(tr(s)).color(theme::text_dim()));
 }
 
 /// A row of big numbers with their captions.
@@ -177,8 +187,8 @@ fn kpis(ui: &mut Ui, items: &[(String, &str)]) {
         for (v, cap) in items {
             ui.vertical(|ui| {
                 ui.set_min_width(150.0);
-                ui.label(RichText::new(v).size(24.0).color(theme::GREEN));
-                ui.label(RichText::new(tr(cap)).color(theme::TEXT_DIM));
+                ui.label(RichText::new(v).size(24.0).color(theme::accent()));
+                ui.label(RichText::new(tr(cap)).color(theme::text_dim()));
             });
             ui.add_space(12.0);
         }
@@ -199,7 +209,7 @@ fn task_table(ui: &mut Ui, id: &str, headers: &[&str], rows: &[Vec<String>], uid
     let mut clicked_uid: Option<u32> = None;
     egui::Grid::new(id).striped(true).spacing([18.0, 4.0]).show(ui, |ui| {
         for h in headers {
-            ui.label(RichText::new(tr(h)).strong().color(theme::GREEN));
+            ui.label(RichText::new(tr(h)).strong().color(theme::accent()));
         }
         ui.end_row();
         for (row_idx, r) in rows.iter().take(500).enumerate() {
@@ -208,11 +218,11 @@ fn task_table(ui: &mut Ui, id: &str, headers: &[&str], rows: &[Vec<String>], uid
                 let text = crate::thai::shape(c).to_string();
                 if k == 0 {
                     if let Some(u) = uid {
-                        let resp = ui.add(egui::Label::new(RichText::new(text).color(theme::TEXT)).sense(Sense::click()));
+                        let resp = ui.add(egui::Label::new(RichText::new(text).color(theme::text_color())).sense(Sense::click()));
                         if resp.hovered() {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                             let ul = resp.rect;
-                            ui.painter().line_segment([Pos2::new(ul.left(), ul.bottom()), Pos2::new(ul.right(), ul.bottom())], Stroke::new(1.0, theme::GREEN));
+                            ui.painter().line_segment([Pos2::new(ul.left(), ul.bottom()), Pos2::new(ul.right(), ul.bottom())], Stroke::new(1.0, theme::accent()));
                         }
                         if resp.on_hover_text(tr("Click to go to task")).clicked() {
                             clicked_uid = Some(u);
@@ -673,26 +683,151 @@ fn overallocated(app: &App, ui: &mut Ui) -> Option<u32> {
     jump
 }
 
-fn cash_flow(app: &App, ui: &mut Ui) {
-    let ms = months(app);
-    let lv = leaves(app);
-    let mut cost = Vec::new();
-    let mut cum = Vec::new();
-    let mut acc = 0.0;
-    for (k, m) in ms.iter().enumerate() {
-        let end = ms.get(k + 1).copied().unwrap_or(*m + chrono::Duration::days(31));
-        let c: f64 = lv.iter().map(|t| t.cost * share(app, t, *m, end)).sum();
-        acc += c;
-        cost.push(c);
-        cum.push(acc);
+#[derive(Clone, Debug)]
+pub struct CashFlowRow {
+    pub month: NaiveDate,
+    pub cost_out: f64,
+    pub cum_cost_out: f64,
+    pub payment_in: f64,
+    pub cum_payment_in: f64,
+    pub net: f64,
+    pub cum_net: f64,
+}
+
+#[derive(Clone, Debug)]
+pub struct CashFlowData {
+    pub rows: Vec<CashFlowRow>,
+    pub has_payments: bool,
+    pub total_cost: f64,
+    pub total_payment_in: f64,
+    pub net_total: f64,
+    pub min_cum_net: f64,
+}
+
+/// Monthly Cash Flow Forecast: cost outflow from tasks + net payment inflows from Payment Schedule.
+pub(crate) fn compute_cash_flow(doc: &crate::model::Project, status: NaiveDate) -> CashFlowData {
+    let cal = &doc.calendar;
+    let lv: Vec<&Task> = doc.tasks.iter().filter(|t| !t.is_summary && t.active).collect();
+    let pay = crate::payments::schedule(doc, status);
+    let has_payments = !pay.rows.is_empty();
+    let mut lo = lv.iter().map(|t| t.start).min().unwrap_or(doc.start);
+    let mut hi = lv.iter().map(|t| t.finish).max().unwrap_or(lo);
+    if has_payments {
+        lo = lo.min(doc.start);
+        for r in &pay.rows {
+            if let Some(d) = r.due {
+                lo = lo.min(d);
+                hi = hi.max(d);
+            }
+        }
     }
-    let labels: Vec<String> = ms.iter().map(|d| month_label(app, *d)).collect();
-    heading(ui, "Cost by month");
-    bar_chart_with_tip(ui, 260.0, &labels, &[("Cost", BLUE, cost.clone())], &money_axis, &money);
-    heading(ui, "Cumulative Cost");
-    line_chart_with_tip(ui, 240.0, &labels, &[("Cumulative Cost", ORANGE, cum.clone())], &money_axis, &money);
-    let rows: Vec<Vec<String>> = ms.iter().zip(cost.iter().zip(cum.iter())).map(|(m, (c, a))| vec![month_label(app, *m), String::new(), money(*c), money(*a)]).collect();
-    table(ui, "cf_t", &["Month", "", "Cost", "Cumulative Cost"], &rows);
+    let mut d = NaiveDate::from_ymd_opt(lo.year(), lo.month(), 1).unwrap_or(lo);
+    let mut ms = Vec::new();
+    while d <= hi && ms.len() < 60 {
+        ms.push(d);
+        d = if d.month() == 12 { NaiveDate::from_ymd_opt(d.year() + 1, 1, 1).unwrap() } else { NaiveDate::from_ymd_opt(d.year(), d.month() + 1, 1).unwrap() };
+    }
+    if ms.is_empty() {
+        ms.push(NaiveDate::from_ymd_opt(doc.start.year(), doc.start.month(), 1).unwrap_or(doc.start));
+    }
+    let share_cal = |t: &Task, a: NaiveDate, b: NaiveDate| -> f64 {
+        let total = day_count(cal, t.start, t.finish);
+        if total == 0 {
+            return if t.start >= a && t.start < b { 1.0 } else { 0.0 };
+        }
+        let (x, y) = (t.start.max(a), t.finish.min(b - chrono::Duration::days(1)));
+        if y < x { 0.0 } else { day_count(cal, x, y) as f64 / total as f64 }
+    };
+
+    let mut rows = Vec::with_capacity(ms.len());
+    let mut cum_cost = 0.0;
+    let mut cum_in = 0.0;
+    let mut min_cum_net = 0.0_f64;
+    for (k, &m) in ms.iter().enumerate() {
+        let end = ms.get(k + 1).copied().unwrap_or(if m.month() == 12 {
+            NaiveDate::from_ymd_opt(m.year() + 1, 1, 1).unwrap()
+        } else {
+            NaiveDate::from_ymd_opt(m.year(), m.month() + 1, 1).unwrap()
+        });
+        let cost_out: f64 = lv.iter().map(|t| t.cost * share_cal(t, m, end)).sum();
+        let mut payment_in = if k == 0 && has_payments { pay.advance_amount } else { 0.0 };
+        if has_payments {
+            payment_in += pay.rows.iter().filter(|r| r.due.is_some_and(|dd| dd >= m && dd < end)).map(|r| r.net).sum::<f64>();
+        }
+        cum_cost += cost_out;
+        cum_in += payment_in;
+        let net = payment_in - cost_out;
+        let cum_net = cum_in - cum_cost;
+        min_cum_net = min_cum_net.min(cum_net);
+        rows.push(CashFlowRow { month: m, cost_out, cum_cost_out: cum_cost, payment_in, cum_payment_in: cum_in, net, cum_net });
+    }
+    CashFlowData {
+        rows,
+        has_payments,
+        total_cost: cum_cost,
+        total_payment_in: cum_in,
+        net_total: cum_in - cum_cost,
+        min_cum_net,
+    }
+}
+
+fn cash_flow(app: &App, ui: &mut Ui) {
+    let cf = compute_cash_flow(&app.doc, app.status_instant().date());
+    if cf.has_payments {
+        kpis(
+            ui,
+            &[
+                (money(cf.total_cost), "Total Cost"),
+                (money(cf.total_payment_in), "Total Payment In"),
+                (money(cf.net_total), "Net Cash Flow"),
+                (money(cf.min_cum_net), "Peak Cash Deficit"),
+            ],
+        );
+    } else {
+        kpis(ui, &[(money(cf.total_cost), "Total Cost")]);
+    }
+    let labels: Vec<String> = cf.rows.iter().map(|r| month_label(app, r.month)).collect();
+    let cost: Vec<f64> = cf.rows.iter().map(|r| r.cost_out).collect();
+    let cum_cost: Vec<f64> = cf.rows.iter().map(|r| r.cum_cost_out).collect();
+
+    if cf.has_payments {
+        let pay_in: Vec<f64> = cf.rows.iter().map(|r| r.payment_in).collect();
+        let cum_in: Vec<f64> = cf.rows.iter().map(|r| r.cum_payment_in).collect();
+        heading(ui, "Cash flow by month");
+        bar_chart_with_tip(ui, 260.0, &labels, &[("Payment In", theme::GREEN, pay_in), ("Cost Out", BLUE, cost)], &money_axis, &money);
+        heading(ui, "Cumulative Cash Flow");
+        line_chart_with_tip(ui, 240.0, &labels, &[("Cumulative Payment In", theme::GREEN, cum_in), ("Cumulative Cost", ORANGE, cum_cost)], &money_axis, &money);
+        heading(ui, "Monthly Cash Flow Forecast");
+        let mut rows: Vec<Vec<String>> = cf
+            .rows
+            .iter()
+            .map(|r| vec![month_label(app, r.month), String::new(), money(r.cost_out), money(r.cum_cost_out), money(r.payment_in), money(r.cum_payment_in), money(r.net), money(r.cum_net)])
+            .collect();
+        rows.push(vec![
+            tr("Total").to_string(),
+            String::new(),
+            money(cf.total_cost),
+            money(cf.total_cost),
+            money(cf.total_payment_in),
+            money(cf.total_payment_in),
+            money(cf.net_total),
+            money(cf.net_total),
+        ]);
+        let headers = ["Month", "", "Cost Out", "Cumulative Cost", "Payment In", "Cumulative Payment In", "Net Cash Flow", "Cumulative Net"];
+        copy_button(ui, "cf_copy", &headers, &rows);
+        table(ui, "cf_t", &headers, &rows);
+    } else {
+        heading(ui, "Cost by month");
+        bar_chart_with_tip(ui, 260.0, &labels, &[("Cost", BLUE, cost)], &money_axis, &money);
+        heading(ui, "Cumulative Cost");
+        line_chart_with_tip(ui, 240.0, &labels, &[("Cumulative Cost", ORANGE, cum_cost)], &money_axis, &money);
+        let mut rows: Vec<Vec<String>> = cf.rows.iter().map(|r| vec![month_label(app, r.month), String::new(), money(r.cost_out), money(r.cum_cost_out)]).collect();
+        rows.push(vec![tr("Total").to_string(), String::new(), money(cf.total_cost), money(cf.total_cost)]);
+        let headers = ["Month", "", "Cost", "Cumulative Cost"];
+        copy_button(ui, "cf_copy", &headers, &rows);
+        table(ui, "cf_t", &headers, &rows);
+        note(ui, "Add installments in Project > Payment Schedule to see incoming payments and net cash flow.");
+    }
 }
 
 fn cost_overruns(app: &App, ui: &mut Ui) -> Option<u32> {
@@ -745,6 +880,7 @@ pub(crate) struct EarnedValueData {
     pub pv: f64,
     pub ev: f64,
     pub ac: f64,
+    pub bac: f64,
     pub spi: f64,
     pub cpi: f64,
     pub eac: f64,
@@ -839,7 +975,7 @@ pub(crate) fn compute_earned_value(doc: &crate::model::Project, status: NaiveDat
         evs.push(ev_at(end_excl));
         acs.push(ac_at(end_excl));
     }
-    EarnedValueData { months: ms, pv, ev, ac, spi, cpi, eac, pvs, evs, acs }
+    EarnedValueData { months: ms, pv, ev, ac, bac, spi, cpi, eac, pvs, evs, acs }
 }
 
 fn earned_value(app: &App, ui: &mut Ui) {

@@ -280,6 +280,7 @@ impl eframe::App for App {
 /// One frame of the whole program (the window's, or a headless QA run's).
 pub fn app_frame(this: &mut App, root_ui: &mut egui::Ui) {
     this.doc.apply_currency();
+    theme::apply_theme(root_ui.ctx(), this.settings.dark_mode);
     {
         let ctx = &root_ui.ctx().clone();
         // A maximized borderless window is placed with its invisible resize frame outside the
@@ -470,6 +471,14 @@ fn global_shortcuts(app: &mut App, ctx: &egui::Context, cmds: &mut Vec<Cmd>) {
         }
         if i.consume_shortcut(&KS::new(M::NONE, Key::F12)) {
             cmds.push(Cmd::SaveAs);
+        }
+        if i.consume_shortcut(&KS::new(M::COMMAND, Key::K)) {
+            app.commit_edit();
+            app.dialog = Some(dialogs::Dialog::CommandPalette(String::new(), 0));
+        }
+        if i.consume_shortcut(&KS::new(M::COMMAND, Key::H)) {
+            app.commit_edit();
+            app.dialog = Some(dialogs::Dialog::Find);
         }
         if !text_focus && app.dialog.is_none() {
             if i.consume_shortcut(&KS::new(M::COMMAND, Key::Z)) {

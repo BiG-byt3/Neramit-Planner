@@ -712,7 +712,7 @@ pub fn gantt(app: &mut App, ui: &mut Ui, rect: Rect, cmds: &mut Vec<Cmd>) {
         None => body,
     };
     let p = ui.painter_at(rect);
-    p.rect_filled(rect, 0.0, Color32::WHITE);
+    p.rect_filled(rect, 0.0, theme::bg());
 
     app.chart_view = (chart.left(), chart.width());
     let origin = app.gantt_origin();
@@ -728,7 +728,7 @@ pub fn gantt(app: &mut App, ui: &mut Ui, rect: Rect, cmds: &mut Vec<Cmd>) {
     let tv = gl(GridKind::TitleVertical);
     let tv_line = (if tv.normal == LineType::None { LineType::Solid } else { tv.normal }, theme::rgb(tv.normal_color));
     let tier_h = hh / specs.len() as f32;
-    hp.rect_filled(header, 0.0, theme::HEADER_BG);
+    hp.rect_filled(header, 0.0, theme::header_bg());
     for (k, spec) in specs.iter().enumerate() {
         let r = Rect::from_min_max(Pos2::new(header.left(), header.top() + k as f32 * tier_h), Pos2::new(header.right(), header.top() + (k as f32 + 1.0) * tier_h));
         draw_tier(app, &hp, &s, r, spec, tv_line, header.bottom() - 1.0);
@@ -809,9 +809,23 @@ pub fn gantt(app: &mut App, ui: &mut Ui, rect: Rect, cmds: &mut Vec<Cmd>) {
         }
     }
 
-    // today, project start / finish, status date lines
+    // today, project start / finish, status date lines + timescale header badges
     let now = chrono::Local::now().naive_local();
     let today = now.date();
+    let draw_badge = |hp: &egui::Painter, x: f32, label: &str, fill: Color32| {
+        if x < header.left() - 20.0 || x > header.right() + 20.0 {
+            return;
+        }
+        let font = FontId::proportional(9.5);
+        let gal = hp.layout_no_wrap(label.to_string(), font, Color32::WHITE);
+        let bw = gal.size().x + 8.0;
+        let bh = 13.0;
+        let bx = (x - bw / 2.0).clamp(header.left() + 1.0, header.right() - bw - 1.0);
+        let by = header.bottom() - bh - 1.0;
+        let br = Rect::from_min_size(Pos2::new(bx, by), Vec2::new(bw, bh));
+        hp.rect_filled(br, 2.5, fill);
+        hp.galley(Pos2::new(br.left() + 4.0, br.center().y - gal.size().y / 2.0), gal, Color32::WHITE);
+    };
     let cd = gl(GridKind::CurrentDate);
     if cd.normal != LineType::None {
         let tx = if hours {
@@ -820,7 +834,9 @@ pub fn gantt(app: &mut App, ui: &mut Ui, rect: Rect, cmds: &mut Vec<Cmd>) {
         } else {
             s.x(today) + ppd / 2.0
         };
-        theme::styled_line(&bp, Pos2::new(tx, body.top()), Pos2::new(tx, body.bottom()), cd.normal, theme::rgb(cd.normal_color));
+        let col = theme::rgb(cd.normal_color);
+        theme::styled_line(&bp, Pos2::new(tx, body.top()), Pos2::new(tx, body.bottom()), cd.normal, col);
+        draw_badge(&hp, tx, tr("Today"), theme::GREEN);
     }
     let ps = gl(GridKind::ProjectStart);
     if ps.normal != LineType::None {
@@ -835,8 +851,10 @@ pub fn gantt(app: &mut App, ui: &mut Ui, rect: Rect, cmds: &mut Vec<Cmd>) {
     if let Some(sd) = app.doc.status_date {
         let g = gl(GridKind::StatusDate);
         let lt = if g.normal == LineType::None { LineType::Dashed } else { g.normal };
+        let col = if g.normal == LineType::None { Color32::from_rgb(0xC4, 0x31, 0x4B) } else { theme::rgb(g.normal_color) };
         let x = s.x(sd) + ppd;
-        theme::styled_line(&bp, Pos2::new(x, body.top()), Pos2::new(x, body.bottom()), lt, theme::rgb(g.normal_color));
+        theme::styled_line(&bp, Pos2::new(x, body.top()), Pos2::new(x, body.bottom()), lt, col);
+        draw_badge(&hp, x, tr("Status"), col);
     }
 
     // ---------------- bar geometry (main bar of every visible task)
@@ -1310,17 +1328,32 @@ pub fn gantt(app: &mut App, ui: &mut Ui, rect: Rect, cmds: &mut Vec<Cmd>) {
                 } else {
                     "Task"
                 };
-                let txt = format!(
-                    "{}\n{}:  {}\nStart:  {}\nFinish:  {}\nDuration:  {}\n% Complete:  {}%",
-                    crate::thai::shape(&t.name),
-                    kind,
-                    if t.critical && fmt.show_critical { "Critical" } else { "" },
-                    app.fmt_date(t.start),
-                    app.fmt_finish(t.finish),
-                    app.task_duration_text(t),
-                    t.percent_complete
-                );
-                resp.clone().on_hover_text_at_pointer(txt);
+                let mut txt = format!(
+                    "{}  ({}{})\n{} - {}  ({}, {}%)",
+                        crate::thai::shape(&t.name),
+                        kind,
+                        if t.critical && fmt.show_critical { ", Critical" } else { "" },
+                        app.fmt_date(t.start),
+                        app.fmt_finish(t.finish),
+                        app.task_duration_text(t),
+                        t.percent_complete
+                    );
+                    if let Some(b0) = t.baseline(0) {
+                        if let (Some(bs), Some(bf)) = (b0.start, b0.finish) {
+                            txt.push_str(&format!("\n{}: {} - {}", tr("Baseline"), app.fmt_date(bs.date()), app.fmt_finish(bf.date())));
+                        }
+                    }
+                    if !t.is_summary {
+                        txt.push_str(&format!("\n{}: {}", tr("Total Slack"), crate::fileio::format_duration(t.total_slack)));
+                    }
+                    if t.cost > 0.0 {
+                        txt.push_str(&format!("\n{}: {}", tr("Cost"), crate::util::fmt_money(t.cost)));
+                    }
+                    let res = app.doc.resource_names(t);
+                    if !res.is_empty() {
+                        txt.push_str(&format!("\n{}: {}", tr("Resources"), crate::thai::shape(&res)));
+                    }
+                    resp.clone().on_hover_text_at_pointer(txt);
             } else if let Some((si, pu)) = link_at(pos) {
                 // the standard link tip: type, from and to
                 if let (Some(l), Some(pi)) = (app.doc.tasks[si].predecessors.iter().find(|l| l.pred_uid == pu), app.doc.index_of_uid(pu)) {
@@ -1617,6 +1650,21 @@ pub fn gantt(app: &mut App, ui: &mut Ui, rect: Rect, cmds: &mut Vec<Cmd>) {
     }
     if hresp.double_clicked() {
         cmds.push(Cmd::TimescaleDialog(0));
+    }
+    // Ctrl + mouse wheel zooms the timescale around the pointer X position
+    if let Some(pos) = hover_pos.filter(|p| chart.contains(*p)) {
+        let (dy, ctrl) = ui.input(|i| (i.smooth_scroll_delta.y, i.modifiers.ctrl || i.modifiers.command));
+        if ctrl && dy.abs() > 0.0 {
+            let old_ppd = app.px_per_day;
+            let factor = if dy > 0.0 { 1.15 } else { 1.0 / 1.15 };
+            let new_ppd = (old_ppd * factor).clamp(App::MIN_PPD, App::MAX_PPD);
+            if (new_ppd - old_ppd).abs() > 1e-4 {
+                let rel_x = (pos.x - chart.left()).max(0.0);
+                let day_under = (app.scroll_x + rel_x) / old_ppd;
+                app.px_per_day = new_ppd;
+                app.scroll_x = (day_under * new_ppd - rel_x).max(0.0);
+            }
+        }
     }
     let on_bar_menu = hover_pos.map(|pos| hit_bar(pos).is_some()).unwrap_or(false);
     resp.context_menu(|ui| {
