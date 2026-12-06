@@ -57,6 +57,10 @@ mod sitelog;
 mod field_update;
 mod montecarlo;
 mod portfolio;
+mod platform;
+mod alerts;
+#[cfg(test)]
+mod bench_tests;
 mod dashboard;
 mod util;
 

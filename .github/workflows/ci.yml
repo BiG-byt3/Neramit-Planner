@@ -1,0 +1,30 @@
+name: CI Check & Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  check-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Cargo Check (App & Installer)
+        run: |
+          cargo check --all-targets
+          cargo check --manifest-path installer/Cargo.toml
+
+      - name: Run Unit & Regression Tests
+        run: cargo test -- --test-threads=1

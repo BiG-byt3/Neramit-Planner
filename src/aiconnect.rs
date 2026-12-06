@@ -14,40 +14,66 @@ const TOML_TABLE: &str = "[mcp_servers.neramit-planner]";
 const TOML_NOTE: &str = "# Neramit Planner (added by Neramit Planner Setup; removed on uninstall)";
 
 fn claude_desktop_config() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
     let dir = PathBuf::from(std::env::var_os("APPDATA")?).join("Claude");
+    #[cfg(target_os = "macos")]
+    let dir = crate::platform::user_home_dir()?.join("Library").join("Application Support").join("Claude");
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let dir = crate::platform::user_home_dir()?.join(".config").join("Claude");
     dir.is_dir().then(|| dir.join("claude_desktop_config.json"))
 }
 
 fn codex_config() -> Option<PathBuf> {
-    let home = std::env::var_os("CODEX_HOME").map(PathBuf::from).or_else(|| std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join(".codex")))?;
+    let home = std::env::var_os("CODEX_HOME")
+        .map(PathBuf::from)
+        .or_else(|| crate::platform::user_home_dir().map(|h| h.join(".codex")))?;
     home.is_dir().then(|| home.join("config.toml"))
 }
 
-/// The Claude Code command line (claude.cmd / claude.exe on PATH).
+/// The Claude Code command line (claude.cmd / claude.exe on Windows, `claude` on Unix).
 fn claude_cli() -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path).flat_map(|d| ["claude.cmd", "claude.exe"].map(|f| d.join(f))).find(|p| p.is_file())
+    #[cfg(target_os = "windows")]
+    let names: &[&str] = &["claude.cmd", "claude.exe"];
+    #[cfg(not(target_os = "windows"))]
+    let names: &[&str] = &["claude"];
+    std::env::split_paths(&path).flat_map(|d| names.iter().map(move |f| d.join(f))).find(|p| p.is_file())
 }
 
 /// Antigravity CLI / app executable detection.
 fn antigravity_installed() -> bool {
+    #[cfg(target_os = "windows")]
+    let names: &[&str] = &["agy.exe", "agy.cmd", "antigravity.exe", "antigravity.cmd"];
+    #[cfg(not(target_os = "windows"))]
+    let names: &[&str] = &["agy", "antigravity"];
     let on_path = std::env::var_os("PATH").is_some_and(|path| {
         std::env::split_paths(&path)
-            .flat_map(|d| ["agy.exe", "agy.cmd", "antigravity.exe", "antigravity.cmd"].map(|f| d.join(f)))
+            .flat_map(|d| names.iter().map(move |f| d.join(f)))
             .any(|p| p.is_file())
     });
     if on_path {
         return true;
     }
-    std::env::var_os("LOCALAPPDATA").map(PathBuf::from).is_some_and(|d| {
-        d.join("Antigravity").is_dir() || d.join("Programs").join("Antigravity").is_dir()
-    })
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from).is_some_and(|d| {
+            d.join("Antigravity").is_dir() || d.join("Programs").join("Antigravity").is_dir()
+        })
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Path::new("/Applications/Antigravity.app").is_dir()
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        false
+    }
 }
 
 /// Antigravity MCP config file path(s): Antigravity 2.0 (`~/.gemini/config/mcp_config.json`)
 /// and legacy Antigravity 1.x (`~/.gemini/antigravity/mcp_config.json`).
 fn antigravity_configs() -> Vec<PathBuf> {
-    let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from) else {
+    let Some(home) = crate::platform::user_home_dir() else {
         return Vec::new();
     };
     let gemini = home.join(".gemini");
@@ -132,17 +158,17 @@ fn write_atomic(path: &Path, text: &str) -> bool {
 
 fn claude_cli_run(args: &[&str]) -> bool {
     let Some(cli) = claude_cli() else { return false };
-    use std::os::windows::process::CommandExt;
-    // (Rust runs a claude.cmd batch file itself, with its arguments escaped for it)
-    std::process::Command::new(&cli)
-        .args(args)
+    let mut cmd = std::process::Command::new(&cli);
+    cmd.args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+        .stderr(std::process::Stdio::null());
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    cmd.status().map(|s| s.success()).unwrap_or(false)
 }
 
 /// An AI assistant Neramit Planner can be connected to.

@@ -228,11 +228,9 @@ mod tests {
     }
 }
 
-/// Directory storing user-saved custom project templates (`%APPDATA%\Neramit Planner\templates`).
+/// Directory storing user-saved custom project templates (`%APPDATA%\Neramit Planner\templates` on Windows).
 pub fn user_templates_dir() -> Option<std::path::PathBuf> {
-    std::env::var_os("APPDATA")
-        .or_else(|| std::env::var_os("HOME"))
-        .map(|base| std::path::PathBuf::from(base).join("Neramit Planner").join("templates"))
+    crate::platform::app_data_dir().map(|d| d.join("templates"))
 }
 
 pub fn list_user_templates() -> Vec<(String, std::path::PathBuf)> {
