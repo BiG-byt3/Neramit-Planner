@@ -2467,14 +2467,15 @@ fn recent_list(app: &mut App, ui: &mut Ui, area: Rect, cmds: &mut Vec<Cmd>) -> u
     // header
     let hdr = FontId::proportional(11.5);
     p.text(egui::pos2(area.left() + 34.0, area.top()), Align2::LEFT_TOP, tr("Name"), hdr.clone(), theme::TEXT_DIM);
-    p.text(egui::pos2(area.right() - 180.0, area.top()), Align2::LEFT_TOP, tr("Date modified"), hdr, theme::TEXT_DIM);
+    p.text(egui::pos2(area.right() - 180.0, area.top()), Align2::LEFT_TOP, tr("Date modified"), hdr, theme::text_dim());
     let mut y = area.top() + 22.0;
     let shown = list.len().min(((area.height() - 22.0) / 44.0).max(1.0) as usize);
+    let dark = theme::is_dark();
     for path in list.iter().take(shown) {
         let row = Rect::from_min_size(egui::pos2(area.left(), y), Vec2::new(area.width(), 42.0));
         let resp = ui.interact(row, ui.scope_id().with(("recent", path.display().to_string())), Sense::click());
         if resp.hovered() {
-            p.rect_filled(row, 3.0, Color32::from_rgb(0xEB, 0xEB, 0xEB));
+            p.rect_filled(row, 3.0, if dark { Color32::from_rgb(0x2D, 0x33, 0x3B) } else { Color32::from_rgb(0xEB, 0xEB, 0xEB) });
         }
         // file icon
         let ir = Rect::from_min_size(egui::pos2(row.left() + 6.0, row.top() + 9.0), Vec2::new(18.0, 22.0));
@@ -2485,15 +2486,15 @@ fn recent_list(app: &mut App, ui: &mut Ui, area: Rect, cmds: &mut Vec<Cmd>) -> u
         }
         let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let dir = path.parent().map(|d| d.display().to_string()).unwrap_or_default();
-        p.text(egui::pos2(row.left() + 34.0, row.top() + 12.0), Align2::LEFT_CENTER, crate::thai::shape(&name), FontId::proportional(12.5), theme::TEXT);
+        p.text(egui::pos2(row.left() + 34.0, row.top() + 12.0), Align2::LEFT_CENTER, crate::thai::shape(&name), FontId::proportional(12.5), theme::text_color());
         let cp = p.with_clip_rect(Rect::from_min_max(row.min, egui::pos2(row.right() - 200.0, row.bottom())));
-        cp.text(egui::pos2(row.left() + 34.0, row.top() + 29.0), Align2::LEFT_CENTER, crate::thai::shape(&dir), FontId::proportional(11.0), theme::TEXT_DIM);
+        cp.text(egui::pos2(row.left() + 34.0, row.top() + 29.0), Align2::LEFT_CENTER, crate::thai::shape(&dir), FontId::proportional(11.0), theme::text_dim());
         let modified = std::fs::metadata(path)
             .and_then(|m| m.modified())
             .ok()
             .map(|t| chrono::DateTime::<chrono::Local>::from(t).format("%d/%m/%Y %H:%M").to_string())
             .unwrap_or_default();
-        p.text(egui::pos2(row.right() - 180.0, row.center().y), Align2::LEFT_CENTER, modified, FontId::proportional(12.0), theme::TEXT);
+        p.text(egui::pos2(row.right() - 180.0, row.center().y), Align2::LEFT_CENTER, modified, FontId::proportional(12.0), theme::text_color());
         // favorite star (outline / filled)
         let fav = app.favorites.contains(path);
         let sc = egui::pos2(row.right() - 20.0, row.center().y);
@@ -2510,7 +2511,7 @@ fn recent_list(app: &mut App, ui: &mut Ui, area: Rect, cmds: &mut Vec<Cmd>) -> u
             if fav {
                 p.add(egui::Shape::Path(egui::epaint::PathShape { points: pts, closed: true, fill: theme::ACCENT, stroke: egui::epaint::PathStroke::NONE }));
             } else {
-                p.add(egui::Shape::closed_line(pts, Stroke::new(1.0_f32, theme::TEXT_DIM)));
+                p.add(egui::Shape::closed_line(pts, Stroke::new(1.0_f32, theme::text_dim())));
             }
         }
         if sresp.clicked() {
@@ -2526,13 +2527,21 @@ fn recent_list(app: &mut App, ui: &mut Ui, area: Rect, cmds: &mut Vec<Cmd>) -> u
 fn pill(ui: &mut Ui, r: Rect, text: &str, on: bool) -> bool {
     let resp = ui.interact(r, ui.scope_id().with(("pill", text)), Sense::click());
     let p = ui.painter();
+    let dark = theme::is_dark();
     if on {
         p.rect_filled(r, r.height() / 2.0, theme::GREEN);
         p.text(r.center(), Align2::CENTER_CENTER, tr(text), FontId::proportional(13.0), Color32::WHITE);
     } else {
-        p.rect_filled(r, r.height() / 2.0, if resp.hovered() { Color32::from_rgb(0xEB, 0xEB, 0xEB) } else { Color32::WHITE });
-        p.rect_stroke(r, r.height() / 2.0, Stroke::new(1.0_f32, Color32::from_rgb(0x91, 0x91, 0x91)), egui::StrokeKind::Inside);
-        p.text(r.center(), Align2::CENTER_CENTER, tr(text), FontId::proportional(13.0), theme::TEXT);
+        let fill = if resp.hovered() {
+            if dark { Color32::from_rgb(0x2D, 0x33, 0x3B) } else { Color32::from_rgb(0xEB, 0xEB, 0xEB) }
+        } else if dark {
+            theme::card_bg()
+        } else {
+            Color32::WHITE
+        };
+        p.rect_filled(r, r.height() / 2.0, fill);
+        p.rect_stroke(r, r.height() / 2.0, Stroke::new(1.0_f32, if dark { Color32::from_rgb(0x52, 0x5B, 0x66) } else { Color32::from_rgb(0x91, 0x91, 0x91) }), egui::StrokeKind::Inside);
+        p.text(r.center(), Align2::CENTER_CENTER, tr(text), FontId::proportional(13.0), theme::text_color());
     }
     resp.clicked()
 }
@@ -2611,12 +2620,13 @@ fn home_page(app: &mut App, ui: &mut Ui, content: Rect, cmds: &mut Vec<Cmd>, tit
     if pill(ui, Rect::from_min_size(egui::pos2(left + 86.0, py), Vec2::new(86.0, 30.0)), "Favorites", app.home_favorites) {
         app.home_favorites = true;
     }
+    let dark = theme::is_dark();
     let sr = Rect::from_min_max(egui::pos2((right - 440.0).max(left + 200.0), py), egui::pos2(right, py + 30.0));
-    p.rect_filled(sr, 3.0, Color32::WHITE);
-    p.rect_stroke(sr, 3.0, Stroke::new(1.0_f32, Color32::from_rgb(0x8A, 0x8A, 0x8A)), egui::StrokeKind::Inside);
+    p.rect_filled(sr, 3.0, if dark { theme::card_bg() } else { Color32::WHITE });
+    p.rect_stroke(sr, 3.0, Stroke::new(1.0_f32, if dark { Color32::from_rgb(0x52, 0x5B, 0x66) } else { Color32::from_rgb(0x8A, 0x8A, 0x8A) }), egui::StrokeKind::Inside);
     let mc = egui::pos2(sr.left() + 18.0, sr.center().y);
-    p.circle_stroke(mc + Vec2::new(1.5, -1.5), 5.0, Stroke::new(1.2_f32, theme::TEXT));
-    p.line_segment([mc + Vec2::new(-2.0, 2.0), mc + Vec2::new(-6.0, 6.0)], Stroke::new(1.4_f32, theme::TEXT));
+    p.circle_stroke(mc + Vec2::new(1.5, -1.5), 5.0, Stroke::new(1.2_f32, theme::text_color()));
+    p.line_segment([mc + Vec2::new(-2.0, 2.0), mc + Vec2::new(-6.0, 6.0)], Stroke::new(1.4_f32, theme::text_color()));
     let text_r = Rect::from_min_max(egui::pos2(sr.left() + 36.0, sr.top() + 6.0), egui::pos2(sr.right() - 8.0, sr.bottom() - 4.0));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(text_r));
     child.add(egui::TextEdit::singleline(&mut app.home_search).hint_text(tr("Search")).frame(egui::Frame::NONE).desired_width(text_r.width()));
@@ -2633,7 +2643,11 @@ fn home_page(app: &mut App, ui: &mut Ui, content: Rect, cmds: &mut Vec<Cmd>, tit
 pub fn backstage(app: &mut App, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
     let rect = ui.max_rect();
     let p = ui.painter().clone();
-    p.rect_filled(rect, 0.0, if theme::is_dark() { theme::bg() } else { theme::CONTENT_BG });
+    let dark = theme::is_dark();
+    let nav_hover = if dark { Color32::from_rgb(0x2D, 0x33, 0x3B) } else { Color32::from_rgb(0xD6, 0xD6, 0xDE) };
+    let nav_sel = if dark { Color32::from_rgb(0x25, 0x2B, 0x33) } else { Color32::from_rgb(0xE3, 0xE7, 0xEC) };
+    let nav_div = if dark { Color32::from_rgb(0x3D, 0x44, 0x4D) } else { Color32::from_rgb(0xC8, 0xC8, 0xD0) };
+    p.rect_filled(rect, 0.0, if dark { theme::bg() } else { theme::CONTENT_BG });
     let cur = app.backstage.unwrap_or(Backstage::Home);
     let start_screen = app.path.is_none() && app.doc.tasks.is_empty() && !app.dirty;
 
@@ -2641,24 +2655,24 @@ pub fn backstage(app: &mut App, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
     if start_screen {
         // ------------- narrow rail: Home / New / Open ... About / Options
         let rail = Rect::from_min_size(rect.min, Vec2::new(68.0, rect.height()));
-        p.rect_filled(rail, 0.0, theme::NAV_BG);
-        p.line_segment([rail.right_top(), rail.right_bottom()], Stroke::new(1.0_f32, Color32::from_rgb(0xDB, 0xDD, 0xE2)));
+        p.rect_filled(rail, 0.0, if dark { theme::surface() } else { theme::NAV_BG });
+        p.line_segment([rail.right_top(), rail.right_bottom()], Stroke::new(1.0_f32, nav_div));
         let mut items: Vec<(&str, Option<Backstage>, f32)> =
             vec![("Home", Some(Backstage::Home), rail.top() + 8.0), ("New", Some(Backstage::New), rail.top() + 68.0), ("Open", Some(Backstage::Open), rail.top() + 128.0)];
         items.push(("About", Some(Backstage::About), rail.bottom() - 126.0));
         items.push(("Options", Some(Backstage::Options), rail.bottom() - 66.0));
-        p.line_segment([egui::pos2(rail.left() + 14.0, rail.bottom() - 134.0), egui::pos2(rail.right() - 14.0, rail.bottom() - 134.0)], Stroke::new(1.0_f32, Color32::from_rgb(0xD0, 0xD0, 0xD0)));
+        p.line_segment([egui::pos2(rail.left() + 14.0, rail.bottom() - 134.0), egui::pos2(rail.right() - 14.0, rail.bottom() - 134.0)], Stroke::new(1.0_f32, nav_div));
         for (label, page, y) in items {
             let r = Rect::from_min_size(egui::pos2(rail.left() + 4.0, y), Vec2::new(rail.width() - 8.0, 56.0));
             let resp = ui.interact(r, ui.scope_id().with(("rail", label)), Sense::click());
             let sel = page == Some(cur);
             if resp.hovered() {
-                p.rect_filled(r, 4.0, Color32::from_rgb(0xE3, 0xE3, 0xE3));
+                p.rect_filled(r, 4.0, if dark { Color32::from_rgb(0x2D, 0x33, 0x3B) } else { Color32::from_rgb(0xE3, 0xE3, 0xE3) });
             }
             if sel {
                 p.rect_filled(Rect::from_min_size(egui::pos2(rail.left() + 2.0, r.top() + 8.0), Vec2::new(3.0, r.height() - 16.0)), 1.5, theme::ACCENT);
             }
-            let color = if sel { theme::ACCENT } else { theme::TEXT };
+            let color = if sel { theme::accent() } else { theme::text_color() };
             nav_icon(&p, Rect::from_center_size(egui::pos2(r.center().x, r.top() + 20.0), Vec2::splat(20.0)), label, color);
             p.text(egui::pos2(r.center().x, r.top() + 43.0), Align2::CENTER_CENTER, tr(label), FontId::proportional(11.5), color);
             if resp.clicked() {
@@ -2673,15 +2687,15 @@ pub fn backstage(app: &mut App, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
     } else {
         // ------------- wide File menu with back arrow
         let nav = Rect::from_min_size(rect.min, Vec2::new(160.0, rect.height()));
-        p.rect_filled(nav, 0.0, theme::BACKSTAGE_NAV);
+        p.rect_filled(nav, 0.0, if dark { theme::surface() } else { theme::BACKSTAGE_NAV });
         let back = Rect::from_min_size(nav.min + Vec2::new(10.0, 8.0), Vec2::splat(30.0));
         let bresp = ui.interact(back, ui.scope_id().with("bs_back"), Sense::click()).on_hover_text(tr("Back"));
         if bresp.hovered() {
-            p.circle_filled(back.center(), 15.0, Color32::from_rgb(0xD6, 0xD6, 0xDE));
+            p.circle_filled(back.center(), 15.0, nav_hover);
         }
-        p.circle_stroke(back.center(), 11.0, Stroke::new(1.2_f32, theme::TEXT));
+        p.circle_stroke(back.center(), 11.0, Stroke::new(1.2_f32, theme::text_color()));
         let c = back.center();
-        let ws = Stroke::new(1.3_f32, theme::TEXT);
+        let ws = Stroke::new(1.3_f32, theme::text_color());
         p.line_segment([c + Vec2::new(-5.0, 0.0), c + Vec2::new(5.0, 0.0)], ws);
         p.line_segment([c + Vec2::new(-5.0, 0.0), c + Vec2::new(-1.0, -4.0)], ws);
         p.line_segment([c + Vec2::new(-5.0, 0.0), c + Vec2::new(-1.0, 4.0)], ws);
@@ -2705,7 +2719,7 @@ pub fn backstage(app: &mut App, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
         let mut y = nav.top() + 48.0;
         for (gi, g) in groups.iter().enumerate() {
             if gi > 0 {
-                p.line_segment([egui::pos2(nav.left() + 16.0, y + 5.0), egui::pos2(nav.right() - 16.0, y + 5.0)], Stroke::new(1.0_f32, Color32::from_rgb(0xC8, 0xC8, 0xD0)));
+                p.line_segment([egui::pos2(nav.left() + 16.0, y + 5.0), egui::pos2(nav.right() - 16.0, y + 5.0)], Stroke::new(1.0_f32, nav_div));
                 y += 12.0;
             }
             for (label, page, cmd, enabled) in g.iter() {
@@ -2713,12 +2727,12 @@ pub fn backstage(app: &mut App, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
                 let resp = ui.interact(r, ui.scope_id().with(("bs", *label)), if *enabled { Sense::click() } else { Sense::hover() });
                 let sel = *page == Some(cur);
                 if sel {
-                    p.rect_filled(r.shrink2(Vec2::new(2.0, 1.0)), 0.0, Color32::from_rgb(0xE3, 0xE7, 0xEC));
-                    p.rect_stroke(r.shrink2(Vec2::new(2.0, 1.0)), 0.0, Stroke::new(1.5_f32, Color32::BLACK), egui::StrokeKind::Inside);
+                    p.rect_filled(r.shrink2(Vec2::new(2.0, 1.0)), 0.0, nav_sel);
+                    p.rect_stroke(r.shrink2(Vec2::new(2.0, 1.0)), 0.0, Stroke::new(1.5_f32, if dark { theme::accent() } else { Color32::BLACK }), egui::StrokeKind::Inside);
                 } else if resp.hovered() && *enabled {
-                    p.rect_filled(r, 0.0, Color32::from_rgb(0xD6, 0xD6, 0xDE));
+                    p.rect_filled(r, 0.0, nav_hover);
                 }
-                let color = if !*enabled { theme::DISABLED } else if sel { theme::ACCENT } else { theme::TEXT };
+                let color = if !*enabled { theme::DISABLED } else if sel { theme::accent() } else { theme::text_color() };
                 nav_icon(&p, Rect::from_center_size(egui::pos2(r.left() + 26.0, r.center().y), Vec2::splat(15.0)), label, color);
                 p.text(egui::pos2(r.left() + 44.0, r.center().y), Align2::LEFT_CENTER, tr(label), FontId::proportional(12.5), color);
                 if resp.clicked() && *enabled {
@@ -2737,12 +2751,12 @@ pub fn backstage(app: &mut App, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
             let resp = ui.interact(r, ui.scope_id().with(("bs2", *label)), Sense::click());
             let sel = *page == cur;
             if sel {
-                p.rect_stroke(r.shrink2(Vec2::new(2.0, 1.0)), 0.0, Stroke::new(1.5_f32, Color32::BLACK), egui::StrokeKind::Inside);
+                p.rect_stroke(r.shrink2(Vec2::new(2.0, 1.0)), 0.0, Stroke::new(1.5_f32, if dark { theme::accent() } else { Color32::BLACK }), egui::StrokeKind::Inside);
             } else if resp.hovered() {
-                p.rect_filled(r, 0.0, Color32::from_rgb(0xD6, 0xD6, 0xDE));
+                p.rect_filled(r, 0.0, nav_hover);
             }
-            nav_icon(&p, Rect::from_center_size(egui::pos2(r.left() + 26.0, r.center().y), Vec2::splat(15.0)), label, theme::TEXT);
-            p.text(egui::pos2(r.left() + 44.0, r.center().y), Align2::LEFT_CENTER, tr(label), FontId::proportional(12.5), theme::TEXT);
+            nav_icon(&p, Rect::from_center_size(egui::pos2(r.left() + 26.0, r.center().y), Vec2::splat(15.0)), label, theme::text_color());
+            p.text(egui::pos2(r.left() + 44.0, r.center().y), Align2::LEFT_CENTER, tr(label), FontId::proportional(12.5), theme::text_color());
             if resp.clicked() {
                 if *label == "Options" {
                     cmds.push(Cmd::Options(0));
@@ -2751,7 +2765,7 @@ pub fn backstage(app: &mut App, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
                 }
             }
         }
-        p.line_segment([egui::pos2(nav.left() + 16.0, nav.bottom() - 98.0), egui::pos2(nav.right() - 16.0, nav.bottom() - 98.0)], Stroke::new(1.0_f32, Color32::from_rgb(0xC8, 0xC8, 0xD0)));
+        p.line_segment([egui::pos2(nav.left() + 16.0, nav.bottom() - 98.0), egui::pos2(nav.right() - 16.0, nav.bottom() - 98.0)], Stroke::new(1.0_f32, nav_div));
         content = Rect::from_min_max(egui::pos2(nav.right(), rect.top()), rect.max);
     }
 
@@ -2763,7 +2777,7 @@ pub fn backstage(app: &mut App, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::top_down(egui::Align::Min)));
     let ui = &mut child;
     let heading = |ui: &mut Ui, t: &str| {
-        ui.label(egui::RichText::new(tr(t)).size(22.0).color(theme::TEXT));
+        ui.label(egui::RichText::new(tr(t)).size(22.0).color(theme::text_color()));
         ui.add_space(14.0);
     };
     match cur {
@@ -2798,28 +2812,28 @@ pub fn backstage(app: &mut App, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
             let origin = ui.cursor().min;
             let lr = Rect::from_min_size(origin, Vec2::new(260.0, 44.0));
             let p = ui.painter().clone();
-            p.rect_filled(lr, 0.0, Color32::from_rgb(0xE0, 0xE0, 0xE0));
-            p.rect_stroke(lr, 0.0, Stroke::new(1.0_f32, Color32::from_rgb(0x8A, 0x8A, 0x8A)), egui::StrokeKind::Inside);
-            p.circle_stroke(egui::pos2(lr.left() + 22.0, lr.center().y), 9.0, Stroke::new(1.2_f32, theme::TEXT));
-            p.line_segment([egui::pos2(lr.left() + 22.0, lr.center().y - 5.0), egui::pos2(lr.left() + 22.0, lr.center().y)], Stroke::new(1.2_f32, theme::TEXT));
-            p.line_segment([egui::pos2(lr.left() + 22.0, lr.center().y), egui::pos2(lr.left() + 26.0, lr.center().y + 2.0)], Stroke::new(1.2_f32, theme::TEXT));
-            p.text(egui::pos2(lr.left() + 46.0, lr.center().y), Align2::LEFT_CENTER, tr("Recent"), FontId::proportional(14.0), theme::TEXT);
-            p.text(egui::pos2(lr.left() + 6.0, lr.bottom() + 24.0), Align2::LEFT_CENTER, tr("Other locations"), FontId::proportional(13.0), theme::TEXT);
+            p.rect_filled(lr, 0.0, if dark { theme::card_bg() } else { Color32::from_rgb(0xE0, 0xE0, 0xE0) });
+            p.rect_stroke(lr, 0.0, Stroke::new(1.0_f32, if dark { Color32::from_rgb(0x52, 0x5B, 0x66) } else { Color32::from_rgb(0x8A, 0x8A, 0x8A) }), egui::StrokeKind::Inside);
+            p.circle_stroke(egui::pos2(lr.left() + 22.0, lr.center().y), 9.0, Stroke::new(1.2_f32, theme::text_color()));
+            p.line_segment([egui::pos2(lr.left() + 22.0, lr.center().y - 5.0), egui::pos2(lr.left() + 22.0, lr.center().y)], Stroke::new(1.2_f32, theme::text_color()));
+            p.line_segment([egui::pos2(lr.left() + 22.0, lr.center().y), egui::pos2(lr.left() + 26.0, lr.center().y + 2.0)], Stroke::new(1.2_f32, theme::text_color()));
+            p.text(egui::pos2(lr.left() + 46.0, lr.center().y), Align2::LEFT_CENTER, tr("Recent"), FontId::proportional(14.0), theme::text_color());
+            p.text(egui::pos2(lr.left() + 6.0, lr.bottom() + 24.0), Align2::LEFT_CENTER, tr("Other locations"), FontId::proportional(13.0), theme::text_color());
             for (k, (label, cmd)) in [("This PC", Cmd::Open), ("Browse", Cmd::Open)].iter().enumerate() {
                 let r = Rect::from_min_size(egui::pos2(lr.left(), lr.bottom() + 42.0 + k as f32 * 44.0), Vec2::new(260.0, 42.0));
                 let resp = ui.interact(r, ui.scope_id().with(("openloc", *label)), Sense::click());
                 if resp.hovered() {
-                    p.rect_filled(r, 0.0, Color32::from_rgb(0xE6, 0xE6, 0xE6));
+                    p.rect_filled(r, 0.0, if dark { Color32::from_rgb(0x2D, 0x33, 0x3B) } else { Color32::from_rgb(0xE6, 0xE6, 0xE6) });
                 }
-                nav_icon(&p, Rect::from_center_size(egui::pos2(r.left() + 22.0, r.center().y), Vec2::splat(22.0)), "Open", theme::TEXT);
-                p.text(egui::pos2(r.left() + 46.0, r.center().y), Align2::LEFT_CENTER, tr(label), FontId::proportional(14.0), theme::TEXT);
+                nav_icon(&p, Rect::from_center_size(egui::pos2(r.left() + 22.0, r.center().y), Vec2::splat(22.0)), "Open", theme::text_color());
+                p.text(egui::pos2(r.left() + 46.0, r.center().y), Align2::LEFT_CENTER, tr(label), FontId::proportional(14.0), theme::text_color());
                 if resp.clicked() {
                     cmds.push(cmd.clone());
                 }
             }
-            p.line_segment([egui::pos2(lr.right() + 2.0, origin.y), egui::pos2(lr.right() + 2.0, inner.bottom())], Stroke::new(1.0_f32, Color32::from_rgb(0xD8, 0xD8, 0xD8)));
+            p.line_segment([egui::pos2(lr.right() + 2.0, origin.y), egui::pos2(lr.right() + 2.0, inner.bottom())], Stroke::new(1.0_f32, nav_div));
             let tabs_y = origin.y + 10.0;
-            p.text(egui::pos2(lr.right() + 36.0, tabs_y), Align2::LEFT_CENTER, tr("Projects"), FontId::proportional(14.0), theme::TEXT);
+            p.text(egui::pos2(lr.right() + 36.0, tabs_y), Align2::LEFT_CENTER, tr("Projects"), FontId::proportional(14.0), theme::text_color());
             p.line_segment([egui::pos2(lr.right() + 36.0, tabs_y + 13.0), egui::pos2(lr.right() + 90.0, tabs_y + 13.0)], Stroke::new(2.0_f32, theme::ACCENT));
             let area = Rect::from_min_max(egui::pos2(lr.right() + 36.0, tabs_y + 30.0), egui::pos2(inner.right(), inner.bottom()));
             let saved = app.home_favorites;

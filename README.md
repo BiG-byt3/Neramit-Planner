@@ -1,4 +1,4 @@
-# Neramit Planner 1.0
+# Neramit Planner 1.1
 
 โปรแกรมวางแผนงานโครงการแบบออฟไลน์พร้อม Gantt Chart เขียนด้วยภาษา Rust
 เปิด แก้ไข และบันทึกไฟล์ .mpp / .mpt และ XML ได้โดยตรง ไม่ต้อง Login ใช้แบบ exe ไฟล์เดียว หรือติดตั้งด้วย `NeramitPlanner-Setup.exe` (ไม่ต้องใช้สิทธิ์ Admin)
@@ -8,7 +8,7 @@
 
 ## ดาวน์โหลด
 
-ดาวน์โหลดโปรแกรมสำหรับ Windows 64 บิตจาก [GitHub Releases เวอร์ชันล่าสุด](https://github.com/BiG-byt3/Neramit-Planner/releases/latest)
+ดาวน์โหลดโปรแกรมสำหรับ Windows 64 บิตจาก [GitHub Releases เวอร์ชันล่าสุด](https://github.com/buildsmart888/Neramit-Planner/releases/latest)
 
 - **ติดตั้ง:** เลือกไฟล์ `NeramitPlanner-Setup-<version>.exe` ติดตั้งสำหรับผู้ใช้ปัจจุบันโดยไม่ต้องใช้สิทธิ์ Admin
 - **ใช้ไฟล์เดียว (Portable):** เลือกไฟล์ `NeramitPlanner-<version>.exe` แล้วเปิดใช้งานได้ทันที
@@ -144,7 +144,7 @@ claude mcp add --scope user neramit-planner -- "%LOCALAPPDATA%\Programs\Neramit 
 ## อัปเดตออนไลน์
 
 กด **Help > Check for Updates** (หรือปุ่ม Check for Updates ในหน้า About) เพื่อตรวจเวอร์ชันใหม่จาก
-[GitHub Releases](https://github.com/BiG-byt3/Neramit-Planner/releases/latest) แล้วเลือก **Update now** เพื่อดาวน์โหลดจากในโปรแกรม
+[GitHub Releases](https://github.com/buildsmart888/Neramit-Planner/releases/latest) แล้วเลือก **Update now** เพื่อดาวน์โหลดจากในโปรแกรม
 โปรแกรมตรวจลายเซ็น ECDSA P-256 ของ BiGByte Studio และ SHA-256 ก่อนใช้ชุดอัปเดตทุกครั้ง
 
 - **รุ่นติดตั้ง:** ดาวน์โหลด Setup แล้วติดตั้งทับแบบเงียบและเปิดโปรแกรมอีกครั้ง

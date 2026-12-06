@@ -104,6 +104,7 @@ pub fn report_view(app: &mut App, ui: &mut Ui, area: Rect) {
     let kind = app.report;
     let mut jump: Option<u32> = None;
     let mut do_export_pdf = false;
+    let mut do_copy_line = false;
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area.shrink2(Vec2::new(24.0, 12.0))).layout(egui::Layout::top_down(egui::Align::LEFT)));
     egui::ScrollArea::both().id_salt(("report", kind as u8)).auto_shrink([false, false]).show(&mut child, |ui| {
         ui.add_space(6.0);
@@ -113,6 +114,9 @@ pub fn report_view(app: &mut App, ui: &mut Ui, area: Rect) {
             ui.add_space(12.0);
             if ui.button(tr("Export PDF")).clicked() {
                 do_export_pdf = true;
+            }
+            if ui.button(tr("Copy for LINE")).clicked() {
+                do_copy_line = true;
             }
         });
         let title = if app.doc.title.trim().is_empty() { String::new() } else { crate::thai::shape(&app.doc.title).to_string() };
@@ -186,6 +190,11 @@ pub fn report_view(app: &mut App, ui: &mut Ui, area: Rect) {
     });
     if do_export_pdf {
         app.cmd_export_report_pdf(kind);
+    }
+    if do_copy_line {
+        let text = line_summary_text(&app.doc, app.status_instant().date(), crate::i18n::is_thai());
+        ui.ctx().copy_text(text);
+        app.status = tr("Copied LINE summary to clipboard").to_string();
     }
     if let Some(uid) = jump {
         app.jump_to_task_uid(uid);
@@ -1675,4 +1684,113 @@ mod tests {
         assert!(ev.acs[0] < ev.acs[1]);
         assert!((ev.pvs[2] - 600_000.0).abs() < 1e-6);
     }
+
+    #[test]
+    fn line_summary_formats_thai_and_english() {
+        let start = NaiveDate::from_ymd_opt(2026, 1, 5).unwrap();
+        let doc = crate::templates::build_template(10, start, true).unwrap();
+        let status = NaiveDate::from_ymd_opt(2026, 2, 15).unwrap();
+        let th = line_summary_text(&doc, status, true);
+        assert!(th.contains("รายงานสรุปโครงการ"));
+        assert!(th.contains("ความคืบหน้า"));
+        assert!(th.contains("สุขภาพแผนงาน"));
+        assert!(th.contains("Neramit Planner"));
+        let en = line_summary_text(&doc, status, false);
+        assert!(en.contains("Project Summary"));
+        assert!(en.contains("Progress:"));
+        assert!(en.contains("Schedule Health:"));
+    }
 }
+
+/// Format a concise, chat/LINE-ready weekly project summary (Thai or English).
+pub fn line_summary_text(doc: &crate::model::Project, status: NaiveDate, thai: bool) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    let title = if doc.title.trim().is_empty() {
+        if thai { "โครงการไม่มีชื่อ" } else { "Untitled Project" }
+    } else {
+        doc.title.trim()
+    };
+    let finish = doc.finish_date();
+    let sc = crate::scurve::compute(doc, status, 0, 0);
+    let diff = sc.actual_at_status - sc.plan_at_status;
+    let hc = crate::health::audit(doc, status);
+    let leaves: Vec<&crate::model::Task> = doc.tasks.iter().filter(|t| !t.is_summary).collect();
+    let done = leaves.iter().filter(|t| t.percent_complete >= 100).count();
+    let total_cost: f64 = leaves.iter().map(|t| t.cost).sum();
+    let fmt_d = |d: NaiveDate| d.format("%d/%m/%Y").to_string();
+    let fmt_m = |v: f64| crate::util::fmt_money(v);
+
+    if thai {
+        let _ = writeln!(out, "📋 รายงานสรุปโครงการ: {title}");
+        let _ = writeln!(out, "📅 ณ วันที่: {} | แผนงาน: {} - {}", fmt_d(status), fmt_d(doc.start), fmt_d(finish));
+        let _ = writeln!(out, "📊 ความคืบหน้า: จริง {:.1}% / แผน {:.1}% ({:+.1}%)", sc.actual_at_status, sc.plan_at_status, diff);
+        let _ = writeln!(out, "🩺 สุขภาพแผนงาน: {}/100 | งานเสร็จ {}/{} รายการ", hc.score, done, leaves.len());
+        if total_cost > 0.0 {
+            let _ = writeln!(out, "💰 งบประมาณรวม: {}", fmt_m(total_cost));
+        }
+    } else {
+        let _ = writeln!(out, "📋 Project Summary: {title}");
+        let _ = writeln!(out, "📅 Status Date: {} | Schedule: {} - {}", fmt_d(status), fmt_d(doc.start), fmt_d(finish));
+        let _ = writeln!(out, "📊 Progress: Actual {:.1}% / Plan {:.1}% ({:+.1}%)", sc.actual_at_status, sc.plan_at_status, diff);
+        let _ = writeln!(out, "🩺 Schedule Health: {}/100 | Completed {}/{} tasks", hc.score, done, leaves.len());
+        if total_cost > 0.0 {
+            let _ = writeln!(out, "💰 Total Budget: {}", fmt_m(total_cost));
+        }
+    }
+
+    let late: Vec<&crate::model::Task> = leaves.iter().copied().filter(|t| t.percent_complete < 100 && t.finish < status).collect();
+    if !late.is_empty() {
+        let _ = writeln!(
+            out,
+            "{}",
+            if thai { format!("⚠️ งานล่าช้า ({} รายการ):", late.len()) } else { format!("⚠️ Late Tasks ({}):", late.len()) }
+        );
+        for t in late.iter().take(5) {
+            let _ = writeln!(out, "  • {} ({}%, {})", t.name.trim(), t.percent_complete, fmt_d(t.finish));
+        }
+        if late.len() > 5 {
+            let _ = writeln!(out, "  ... +{}", late.len() - 5);
+        }
+    }
+
+    let horizon = status + chrono::Duration::days(14);
+    let upcoming: Vec<&crate::model::Task> = leaves
+        .iter()
+        .copied()
+        .filter(|t| t.percent_complete < 100 && t.start <= horizon && t.finish >= status)
+        .collect();
+    if !upcoming.is_empty() {
+        let _ = writeln!(
+            out,
+            "{}",
+            if thai { "🎯 งานสำคัญ 14 วันข้างหน้า:" } else { "🎯 Next 14-Day Lookahead:" }
+        );
+        for t in upcoming.iter().take(5) {
+            let _ = writeln!(out, "  • {} ({} - {})", t.name.trim(), fmt_d(t.start), fmt_d(t.finish));
+        }
+    }
+
+    if !doc.payments.items.is_empty() {
+        let sched = crate::payments::schedule(doc, status);
+        let paid_cnt = sched.rows.iter().filter(|r| matches!(r.status, crate::payments::Status::Paid)).count();
+        if thai {
+            let _ = writeln!(out, "💳 งวดเงิน: รับแล้ว {}/{} งวด ({})", paid_cnt, sched.rows.len(), fmt_m(sched.paid_net));
+        } else {
+            let _ = writeln!(out, "💳 Payments: {}/{} paid ({})", paid_cnt, sched.rows.len(), fmt_m(sched.paid_net));
+        }
+    }
+
+    let high_risks = doc.risks.iter().filter(|r| r.status == crate::model::RiskStatus::Open && r.score() >= 12).count();
+    if high_risks > 0 {
+        if thai {
+            let _ = writeln!(out, "🚨 ความเสี่ยงสูงที่เปิดอยู่: {} รายการ", high_risks);
+        } else {
+            let _ = writeln!(out, "🚨 Open High Risks: {}", high_risks);
+        }
+    }
+
+    let _ = write!(out, "— Neramit Planner {}", env!("CARGO_PKG_VERSION"));
+    out
+}
+

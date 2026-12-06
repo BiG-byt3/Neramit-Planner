@@ -751,14 +751,15 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, cmds: &mut Vec<Cmd>) {
             let chart = Rect::from_min_max(Pos2::new(split.right(), area.top()), area.max);
             grid::task_grid(app, ui, gr, cmds);
             // horizontal filler under the grid (where a scrollbar would be)
-            p.rect_filled(Rect::from_min_max(Pos2::new(area.left(), gr.bottom()), Pos2::new(gx, area.bottom())), 0.0, Color32::from_rgb(0xF0, 0xF0, 0xF0));
+            p.rect_filled(Rect::from_min_max(Pos2::new(area.left(), gr.bottom()), Pos2::new(gx, area.bottom())), 0.0, if theme::is_dark() { theme::surface() } else { Color32::from_rgb(0xF0, 0xF0, 0xF0) });
             // splitter
             let sresp = ui.interact(split, ui.scope_id().with("splitter"), Sense::drag());
             if !(sresp.hovered() || sresp.dragged()) {
                 // the standard divider: light grey with darker edges
-                p.rect_filled(split, 0.0, theme::SHEET_HEAD_BG);
-                p.line_segment([Pos2::new(split.left() + 0.5, split.top()), Pos2::new(split.left() + 0.5, split.bottom())], Stroke::new(1.0_f32, theme::SHEET_SPLIT_EDGE));
-                p.line_segment([Pos2::new(split.right() - 0.5, split.top()), Pos2::new(split.right() - 0.5, split.bottom())], Stroke::new(1.0_f32, theme::SHEET_SPLIT_EDGE));
+                p.rect_filled(split, 0.0, if theme::is_dark() { theme::surface() } else { theme::SHEET_HEAD_BG });
+                let edge = if theme::is_dark() { Color32::from_rgb(0x3D, 0x44, 0x4D) } else { theme::SHEET_SPLIT_EDGE };
+                p.line_segment([Pos2::new(split.left() + 0.5, split.top()), Pos2::new(split.left() + 0.5, split.bottom())], Stroke::new(1.0_f32, edge));
+                p.line_segment([Pos2::new(split.right() - 0.5, split.top()), Pos2::new(split.right() - 0.5, split.bottom())], Stroke::new(1.0_f32, edge));
             } else {
                 p.rect_filled(split, 0.0, if sresp.hovered() || sresp.dragged() { theme::GREEN_LIGHT } else { Color32::from_rgb(0xD8, 0xD8, 0xD8) });
             }
@@ -776,23 +777,25 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, cmds: &mut Vec<Cmd>) {
 fn status_bar(app: &mut App, ui: &mut egui::Ui, cmds: &mut Vec<Cmd>) {
     let r = ui.max_rect();
     let p = ui.painter().clone();
-    p.rect_filled(r, 0.0, if theme::is_dark() { theme::surface() } else if app.settings.classic_ui { theme::CLASSIC_STATUS_BG } else { theme::STATUS_BG });
-    p.line_segment([r.left_top(), r.right_top()], Stroke::new(1.0_f32, theme::RIBBON_BORDER));
+    let dark = theme::is_dark();
+    let hover = if dark { Color32::from_rgb(0x2D, 0x33, 0x3B) } else { theme::HOVER_BG };
+    p.rect_filled(r, 0.0, if dark { theme::surface() } else if app.settings.classic_ui { theme::CLASSIC_STATUS_BG } else { theme::STATUS_BG });
+    p.line_segment([r.left_top(), r.right_top()], Stroke::new(1.0_f32, if dark { Color32::from_rgb(0x3D, 0x44, 0x4D) } else { theme::RIBBON_BORDER }));
     let font = FontId::proportional(11.5);
     let mut x = r.left() + 10.0;
-    let g = p.layout_no_wrap(tr(&app.status).to_string(), font.clone(), theme::TEXT);
+    let g = p.layout_no_wrap(tr(&app.status).to_string(), font.clone(), theme::text_color());
     let w = g.size().x;
-    p.galley(Pos2::new(x, r.center().y - g.size().y / 2.0), g, theme::TEXT);
+    p.galley(Pos2::new(x, r.center().y - g.size().y / 2.0), g, theme::text_color());
     x += w.max(60.0) + 24.0;
     let mode = tr(if app.doc.new_tasks_auto { "New Tasks : Auto Scheduled" } else { "New Tasks : Manually Scheduled" });
     let mr = Rect::from_min_size(Pos2::new(x, r.top() + 1.0), Vec2::new(230.0, r.height() - 2.0));
     let mresp = ui.interact(mr, ui.scope_id().with("mode_status"), Sense::click());
     if mresp.hovered() {
-        p.rect_filled(mr, 0.0, theme::HOVER_BG);
+        p.rect_filled(mr, 0.0, hover);
     }
     let ir = Rect::from_center_size(Pos2::new(x + 11.0, r.center().y), Vec2::new(14.0, 12.0));
     theme::paint_icon(&p, ir, if app.doc.new_tasks_auto { theme::Icon::Auto } else { theme::Icon::Manual }, true);
-    p.text(Pos2::new(x + 22.0, r.center().y), Align2::LEFT_CENTER, mode, font.clone(), theme::TEXT);
+    p.text(Pos2::new(x + 22.0, r.center().y), Align2::LEFT_CENTER, mode, font.clone(), theme::text_color());
     if mresp.clicked() {
         app.doc.new_tasks_auto = !app.doc.new_tasks_auto;
     }
@@ -817,7 +820,7 @@ fn status_bar(app: &mut App, ui: &mut egui::Ui, cmds: &mut Vec<Cmd>) {
     let ar = Rect::from_min_size(Pos2::new(ax, r.top() + 1.0), Vec2::new(ag.size().x + 14.0, r.height() - 2.0));
     let aresp = ui.interact(ar, ui.scope_id().with("alert_center"), Sense::click()).on_hover_text(tr("Open Alert Center"));
     if aresp.hovered() {
-        p.rect_filled(ar, 3.0, theme::HOVER_BG);
+        p.rect_filled(ar, 3.0, hover);
     }
     p.galley(Pos2::new(ar.left() + 7.0, r.center().y - ag.size().y / 2.0), ag, alert_col);
     if aresp.clicked() {
@@ -829,17 +832,19 @@ fn status_bar(app: &mut App, ui: &mut egui::Ui, cmds: &mut Vec<Cmd>) {
 
 fn status_right(app: &mut App, ui: &mut egui::Ui, r: Rect, cmds: &mut Vec<Cmd>, font: FontId) {
     let p = ui.painter().clone();
-    // right side: view shortcuts + zoom slider
+    let dark = theme::is_dark();
+    let hover = if dark { Color32::from_rgb(0x2D, 0x33, 0x3B) } else { theme::HOVER_BG };
+    // right side: view shortcuts + Fit button + zoom slider
     let mut rx = r.right() - 12.0;
     let slider_w = 110.0;
     let sr = Rect::from_min_max(Pos2::new(rx - slider_w, r.top() + 4.0), Pos2::new(rx, r.bottom() - 4.0));
     rx -= slider_w + 6.0;
     let t = app.zoom_fraction().clamp(0.0, 1.0);
-    p.line_segment([Pos2::new(sr.left() + 12.0, sr.center().y), Pos2::new(sr.right() - 12.0, sr.center().y)], Stroke::new(1.0_f32, theme::TEXT_DIM));
+    p.line_segment([Pos2::new(sr.left() + 12.0, sr.center().y), Pos2::new(sr.right() - 12.0, sr.center().y)], Stroke::new(1.0_f32, theme::text_dim()));
     let kx = sr.left() + 12.0 + t * (sr.width() - 24.0);
-    p.rect_filled(Rect::from_center_size(Pos2::new(kx, sr.center().y), Vec2::new(5.0, 11.0)), 0.0, theme::TEXT);
-    p.text(Pos2::new(sr.left() + 3.0, sr.center().y), Align2::CENTER_CENTER, "−", font.clone(), theme::TEXT);
-    p.text(Pos2::new(sr.right() - 3.0, sr.center().y), Align2::CENTER_CENTER, "+", font.clone(), theme::TEXT);
+    p.rect_filled(Rect::from_center_size(Pos2::new(kx, sr.center().y), Vec2::new(5.0, 11.0)), 0.0, theme::text_color());
+    p.text(Pos2::new(sr.left() + 3.0, sr.center().y), Align2::CENTER_CENTER, "−", font.clone(), theme::text_color());
+    p.text(Pos2::new(sr.right() - 3.0, sr.center().y), Align2::CENTER_CENTER, "+", font.clone(), theme::text_color());
     let zresp = ui.interact(sr, ui.scope_id().with("zoom_slider"), Sense::click_and_drag()).on_hover_text(trf("Zoom: {}", &[tr(gantt::timescale_name(app.px_per_day))]));
     if zresp.clicked() || zresp.dragged() {
         if let Some(pos) = zresp.interact_pointer_pos() {
@@ -853,6 +858,21 @@ fn status_right(app: &mut App, ui: &mut egui::Ui, r: Rect, cmds: &mut Vec<Cmd>, 
             }
         }
     }
+    // 1-click "Fit" button (Entire Project zoom)
+    let fit_lbl = tr("Fit");
+    let fg = p.layout_no_wrap(fit_lbl.to_string(), font.clone(), theme::text_color());
+    let fit_w = (fg.size().x + 12.0).max(34.0);
+    let fr = Rect::from_min_max(Pos2::new(rx - fit_w, r.top() + 2.0), Pos2::new(rx, r.bottom() - 2.0));
+    let fresp = ui.interact(fr, ui.scope_id().with("zoom_fit"), Sense::click()).on_hover_text(tr("Entire Project"));
+    if fresp.hovered() {
+        p.rect_filled(fr, 3.0, hover);
+    }
+    p.rect_stroke(fr.shrink(1.0), 3.0, Stroke::new(0.8, theme::text_dim()), egui::StrokeKind::Inside);
+    p.galley(Pos2::new(fr.center().x - fg.size().x / 2.0, fr.center().y - fg.size().y / 2.0), fg, theme::text_color());
+    if fresp.clicked() {
+        cmds.push(Cmd::EntireProject);
+    }
+    rx -= fit_w + 8.0;
     for (icon, view, tip) in [
         (theme::Icon::ResourceSheet, View::ResourceSheet, "Resource Sheet"),
         (theme::Icon::Sheet, View::TaskSheet, "Task Sheet"),

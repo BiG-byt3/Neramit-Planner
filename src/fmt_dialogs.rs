@@ -1317,7 +1317,7 @@ pub fn show_options(app: &mut App, ctx: &egui::Context, mut st: OptionsState) ->
         title(ui, "Project Options");
         ui.horizontal_top(|ui| {
             // left navigation
-            egui::Frame::NONE.fill(Color32::from_rgb(0xF3, 0xF3, 0xF3)).inner_margin(6.0).show(ui, |ui| {
+            egui::Frame::NONE.fill(if theme::is_dark() { theme::surface() } else { Color32::from_rgb(0xF3, 0xF3, 0xF3) }).inner_margin(6.0).show(ui, |ui| {
                 ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
                     ui.set_width(150.0);
                     ui.set_min_height(470.0);

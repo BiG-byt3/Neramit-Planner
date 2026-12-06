@@ -2418,6 +2418,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 Alerts,
                 ExportHtml,
                 ToggleQuickBar,
+                CopyLineSummary,
             }
             let items: Vec<(&'static str, &'static str, PalAct)> = vec![
                 ("Gantt Chart", "View", PalAct::View(crate::app::View::Gantt)),
@@ -2442,6 +2443,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 ("Schedule Health Check", "Report", PalAct::Report(ReportKind::ScheduleHealth)),
                 ("Lookahead Schedule", "Report", PalAct::Report(ReportKind::Lookahead)),
                 ("Weekly Progress Report", "Report", PalAct::Report(ReportKind::WeeklyProgress)),
+                ("Copy LINE Weekly Summary", "Report", PalAct::CopyLineSummary),
                 ("Risk Register", "Report", PalAct::Report(ReportKind::RiskRegister)),
                 ("Find and Replace", "Edit", PalAct::Cmd(Cmd::Find)),
                 ("Bulk Edit Selected Tasks", "Edit", PalAct::BulkEdit),
@@ -2572,6 +2574,11 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     }
                     PalAct::ExportHtml => app.cmd_export_html_dashboard(),
                     PalAct::ToggleQuickBar => app.show_quick_bar = !app.show_quick_bar,
+                    PalAct::CopyLineSummary => {
+                        let text = crate::reports::line_summary_text(&app.doc, app.status_instant().date(), crate::i18n::is_thai());
+                        ctx.copy_text(text);
+                        app.status = tr("Copied LINE summary to clipboard").to_string();
+                    }
                 }
             } else if close {
                 keep = false;

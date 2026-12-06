@@ -22,7 +22,7 @@ use windows_sys::Win32::Security::Cryptography::{
 };
 
 /// Where releases are published; `NERAMIT_UPDATE_BASE` points elsewhere for tests (http allowed).
-const REPO_URL: &str = "https://github.com/BiG-byt3/Neramit-Planner";
+const REPO_URL: &str = "https://github.com/buildsmart888/Neramit-Planner";
 /// The public half of the release signing key (X || Y), see tools/release.py.
 const PUBLIC_KEY: &str = "079365895bc684e6f65070f57d60cfd988eb0a52935c89e6f0a3051c2bb05defeb880ad40d7ee125f0699e862fa0a16759b8d1fd8e28496b9741d57d7800658f";
 const MAX_DOWNLOAD: u64 = 512 * 1024 * 1024;

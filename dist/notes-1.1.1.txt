@@ -1,0 +1,16 @@
+Neramit Planner 1.1.1 - Polish & Quick Wins
+Developers: BiGByte Studio & buildsmart888
+- Fixed auto-updater repository URL and README download links to point to buildsmart888/Neramit-Planner
+- Completed Dark Mode polish across Backstage (Home, New, Open, rail/navigation, search box, recent list, pills), Options sidebar, splitter, and Status Bar
+- Added 1-click "Fit" (Entire Project zoom) button on the Status Bar next to the zoom slider
+- Added 1-click "Copy for LINE" weekly project summary button on all Report views and in the Command Palette (Ctrl+K)
+- Removed unused `egui_extras` dependency for clean 0-warning builds
+
+---
+Neramit Planner 1.1.1 - ปรับปรุงคุณภาพและความลื่นไหล
+ผู้พัฒนา: BiGByte Studio & buildsmart888
+- แก้ไข URL ของระบบอัปเดตอัตโนมัติ (Help > Check for Updates) และลิงก์ดาวน์โหลดใน README ให้ชี้มาที่ buildsmart888/Neramit-Planner
+- เก็บงานสีโหมดมืด (Dark Mode) ให้ครบถ้วนทั้งหน้า Backstage (Home, New, Open, แถบเมนูซ้าย, ช่องค้นหา, รายการไฟล์ล่าสุด), แถบเมนูซ้ายของ Options, ตัวแบ่งหน้าจอ และ Status Bar
+- เพิ่มปุ่ม "พอดีจอ (Fit)" บน Status Bar ข้างแถบซูมเพื่อปรับมุมมอง Gantt ให้เห็นทั้งโครงการใน 1 คลิก
+- เพิ่มปุ่ม "คัดลอกส่ง LINE (Copy for LINE)" บนทุกหน้ารายงานและใน Command Palette (Ctrl+K) สำหรับคัดลอกสรุปความคืบหน้าโครงการพร้อมส่งในกลุ่มแชตทันที
+- ลบ dependency ที่ไม่ได้ใช้งาน (`egui_extras`) เพื่อให้บิลด์สะอาด 0 warnings

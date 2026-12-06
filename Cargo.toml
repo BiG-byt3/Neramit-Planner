@@ -1,6 +1,6 @@
 [package]
 name = "neramit-planner"
-version = "1.1.0"
+version = "1.1.1"
 authors = ["BiGByte Studio & buildsmart888"]
 edition = "2021"
 description = "Neramit Planner - offline desktop project scheduling (Gantt) application"
@@ -13,7 +13,6 @@ path = "src/main.rs"
 
 [dependencies]
 eframe = { version = "=0.37.0", default-features = false, features = ["glow", "default_fonts"] }
-egui_extras = { version = "=0.37.0", default-features = false }
 chrono = { version = "0.4.41", default-features = false, features = ["clock", "std", "serde"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
