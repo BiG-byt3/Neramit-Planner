@@ -53,6 +53,8 @@ mod recovery;
 mod health;
 mod templates;
 mod risks;
+mod sitelog;
+mod field_update;
 mod dashboard;
 mod util;
 

@@ -1324,6 +1324,52 @@ pub struct Project {
     /// Variation Orders / Change Orders (งานเพิ่ม-ลด / VO).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub variations: Vec<VariationOrder>,
+    /// Daily Site & Weather Logs (บันทึกประจำวันหน้างาน).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub site_logs: Vec<SiteLogEntry>,
+}
+
+/// Weather condition recorded in the Daily Site Log.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum WeatherKind {
+    #[default]
+    Clear,
+    Cloudy,
+    LightRain,
+    HeavyRain,
+    Storm,
+}
+
+impl WeatherKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            WeatherKind::Clear => "Clear",
+            WeatherKind::Cloudy => "Cloudy",
+            WeatherKind::LightRain => "Light Rain",
+            WeatherKind::HeavyRain => "Heavy Rain",
+            WeatherKind::Storm => "Storm",
+        }
+    }
+}
+
+/// One daily site log entry (weather, rain delay hours, manpower, equipment, work done, issues).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SiteLogEntry {
+    #[serde(default)]
+    pub id: u32,
+    pub date: NaiveDate,
+    #[serde(default)]
+    pub weather: WeatherKind,
+    #[serde(default)]
+    pub rain_delay_hours: f64,
+    #[serde(default)]
+    pub workers_count: u32,
+    #[serde(default)]
+    pub equipment_count: u32,
+    #[serde(default)]
+    pub work_done: String,
+    #[serde(default)]
+    pub issues: String,
 }
 
 /// Approval status of a Variation Order (VO).
@@ -1787,7 +1833,13 @@ impl Project {
             payments: PaymentPlan::default(),
             risks: Vec::new(),
             variations: Vec::new(),
+            site_logs: Vec::new(),
         }
+    }
+
+    /// Total rain delay hours recorded in the Daily Site Log.
+    pub fn total_rain_delay_hours(&self) -> f64 {
+        self.site_logs.iter().map(|l| l.rain_delay_hours.max(0.0)).sum()
     }
 
     /// Total value of approved Variation Orders (งานเพิ่ม-ลดที่อนุมัติแล้ว).

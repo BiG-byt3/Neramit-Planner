@@ -173,6 +173,9 @@ impl Server {
             "delete_risk" => self.change(a, delete_risk_tool),
             "list_variations" => Ok(list_variations_tool(&self.doc(a)?.app)),
             "add_variation" => self.change(a, add_variation_tool),
+            "list_site_logs" => Ok(list_site_logs_tool(&self.doc(a)?.app)),
+            "add_site_log" => self.change(a, add_site_log_tool),
+            "import_field_update" => self.change(a, import_field_update_tool),
             "new_from_template" => self.new_from_template(a),
             "line_summary" => line_summary_tool(&self.doc(a)?.app, a),
             "export_html_dashboard" => self.export_html_dashboard(a),
@@ -1297,6 +1300,72 @@ fn line_summary_tool(app: &App, a: &Value) -> Result<Value, String> {
     Ok(json!({ "status_date": status.to_string(), "thai": thai, "text": text }))
 }
 
+fn list_site_logs_tool(app: &App) -> Value {
+    let items: Vec<Value> = app
+        .doc
+        .site_logs
+        .iter()
+        .map(|l| {
+            json!({
+                "id": l.id,
+                "date": l.date.to_string(),
+                "weather": l.weather.label(),
+                "rain_delay_hours": l.rain_delay_hours,
+                "workers_count": l.workers_count,
+                "equipment_count": l.equipment_count,
+                "work_done": l.work_done,
+                "issues": l.issues,
+            })
+        })
+        .collect();
+    json!({
+        "count": items.len(),
+        "total_rain_delay_hours": app.doc.total_rain_delay_hours(),
+        "site_logs": items,
+    })
+}
+
+fn add_site_log_tool(app: &mut App, a: &Value) -> Result<Value, String> {
+    let date = opt_date(a, "date")?.unwrap_or_else(|| app.status_instant().date());
+    let weather = match opt_str(a, "weather")?.unwrap_or("clear").to_lowercase().as_str() {
+        "cloudy" => crate::model::WeatherKind::Cloudy,
+        "light_rain" | "light rain" => crate::model::WeatherKind::LightRain,
+        "heavy_rain" | "heavy rain" => crate::model::WeatherKind::HeavyRain,
+        "storm" => crate::model::WeatherKind::Storm,
+        _ => crate::model::WeatherKind::Clear,
+    };
+    let id = app.doc.site_logs.iter().map(|l| l.id).max().unwrap_or(0) + 1;
+    let rain_delay_hours = opt_f64(a, "rain_delay_hours")?.unwrap_or(0.0).clamp(0.0, 24.0);
+    let workers_count = opt_u64(a, "workers_count")?.unwrap_or(0) as u32;
+    let equipment_count = opt_u64(a, "equipment_count")?.unwrap_or(0) as u32;
+    let work_done = opt_str(a, "work_done")?.unwrap_or("").to_string();
+    let issues = opt_str(a, "issues")?.unwrap_or("").to_string();
+    app.doc.site_logs.push(crate::model::SiteLogEntry {
+        id,
+        date,
+        weather,
+        rain_delay_hours,
+        workers_count,
+        equipment_count,
+        work_done,
+        issues,
+    });
+    Ok(json!({ "id": id, "date": date.to_string(), "total_rain_delay_hours": app.doc.total_rain_delay_hours() }))
+}
+
+fn import_field_update_tool(app: &mut App, a: &Value) -> Result<Value, String> {
+    let json_text = if let Some(path) = opt_str(a, "path")? {
+        std::fs::read_to_string(path).map_err(|e| format!("Failed to read {path}: {e}"))?
+    } else if let Some(raw) = opt_str(a, "json")? {
+        raw.to_string()
+    } else {
+        return Err("Provide either path or json".into());
+    };
+    let diff = crate::field_update::parse_and_diff(&app.doc, &json_text)?;
+    let applied = crate::field_update::apply_diff(&mut app.doc, &diff);
+    Ok(json!({ "matched_changes": diff.len(), "applied": applied }))
+}
+
 fn set_payment_schedule(app: &mut App, a: &Value) -> Result<Value, String> {
     let plan = &mut app.doc.payments;
     if let Some(v) = opt_f64(a, "contract_value")? {
@@ -1996,6 +2065,20 @@ fn tools() -> Vec<Value> {
             "date": { "type": "string", "description": "YYYY-MM-DD" },
             "note": { "type": "string" },
         }), &["title"], false),
+        tool("list_site_logs", "List Daily Site Logs", "List all Daily Site & Weather Log entries with total rain delay hours.", json!({}), &[], true),
+        tool("add_site_log", "Add Daily Site Log", "Record a Daily Site & Weather Log entry (weather, rain delay hours, manpower, equipment, work done, issues).", json!({
+            "date": { "type": "string", "description": "YYYY-MM-DD" },
+            "weather": { "type": "string", "enum": ["clear", "cloudy", "light_rain", "heavy_rain", "storm"], "default": "clear" },
+            "rain_delay_hours": { "type": "number", "minimum": 0, "maximum": 24, "default": 0 },
+            "workers_count": { "type": "integer", "minimum": 0, "default": 0 },
+            "equipment_count": { "type": "integer", "minimum": 0, "default": 0 },
+            "work_done": { "type": "string" },
+            "issues": { "type": "string" },
+        }), &[], false),
+        tool("import_field_update", "Import Field Update JSON", "Apply site foreman progress updates (% Complete & site notes) from a JSON file path or raw JSON payload.", json!({
+            "path": { "type": "string", "description": "Path to field-update-*.json file" },
+            "json": { "type": "string", "description": "Raw JSON payload (alternative to path)" },
+        }), &[], false),
         tool("new_from_template", "New project from Thai template", "Create a new project from a built-in Thai construction template (10=2-Story House, 11=4F Office, 12=Interior Fit-Out, 13=Road & Infrastructure).", json!({
             "template_id": { "type": "integer", "enum": [10, 11, 12, 13], "default": 10 },
             "start": { "type": "string", "description": "YYYY-MM-DD" },
@@ -2182,7 +2265,13 @@ mod tests {
         assert_eq!(vl["count"], json!(1));
         assert_eq!(vl["approved_eot_days"], json!(15));
 
+        let sl = call(&mut s, "add_site_log", json!({ "date": "2026-06-20", "weather": "heavy_rain", "rain_delay_hours": 4.0, "workers_count": 20, "work_done": "งานฐานราก" }));
+        assert_eq!(sl["total_rain_delay_hours"], json!(4.0));
+        assert_eq!(call(&mut s, "list_site_logs", json!({}))["count"], json!(1));
+
         let ls = call(&mut s, "line_summary", json!({ "status_date": "2026-07-01", "thai": true }));
-        assert!(ls["text"].as_str().unwrap().contains("บ้านคุณสมชาย"));
+        let txt = ls["text"].as_str().unwrap();
+        assert!(txt.contains("บ้านคุณสมชาย"));
+        assert!(txt.contains("4.0"));
     }
 }

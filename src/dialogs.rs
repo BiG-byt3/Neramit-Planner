@@ -259,6 +259,10 @@ pub enum Dialog {
     WhatIf(WhatIfState),
     /// Project > Risk Register & Issue Log
     Risks(crate::risks::RiskState),
+    /// Daily Site & Weather Log
+    SiteLog(crate::sitelog::SiteLogState),
+    /// Field Progress Update JSON Preview Diff
+    FieldImport(crate::field_update::FieldImportState),
     /// Status-bar Alert Center (late tasks, deadlines, ready-to-bill, high risks, overallocated)
     Alerts,
     /// Project > Import BOQ
@@ -2419,6 +2423,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 ExportHtml,
                 ToggleQuickBar,
                 CopyLineSummary,
+                SiteLog,
+                ExportFieldForm,
+                ImportFieldUpdate,
             }
             let items: Vec<(&'static str, &'static str, PalAct)> = vec![
                 ("Gantt Chart", "View", PalAct::View(crate::app::View::Gantt)),
@@ -2449,6 +2456,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 ("Bulk Edit Selected Tasks", "Edit", PalAct::BulkEdit),
                 ("What-If Delay Simulator", "Project", PalAct::WhatIf),
                 ("Risk Register & Issue Log...", "Project", PalAct::Risks),
+                ("Daily Site & Weather Log...", "Project", PalAct::SiteLog),
+                ("Export Field Update Form (.html)", "Export", PalAct::ExportFieldForm),
+                ("Import Field Progress Update (.json)", "Project", PalAct::ImportFieldUpdate),
                 ("Alert Center", "Project", PalAct::Alerts),
                 ("Insert Task", "Task", PalAct::Cmd(Cmd::InsertTask)),
                 ("Insert Milestone", "Task", PalAct::Cmd(Cmd::InsertMilestone)),
@@ -2579,6 +2589,43 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         let text = crate::reports::line_summary_text(&app.doc, app.status_instant().date(), crate::i18n::is_thai());
                         ctx.copy_text(text);
                         app.status = tr("Copied LINE summary to clipboard").to_string();
+                    }
+                    PalAct::SiteLog => {
+                        crate::sitelog::open(app);
+                        next = app.dialog.take();
+                        keep = true;
+                    }
+                    PalAct::ExportFieldForm => {
+                        if let Some(p) = rfd::FileDialog::new()
+                            .set_title(tr("Export Field Update Form (.html)").to_string())
+                            .add_filter("HTML", &["html"])
+                            .set_file_name("field-update-form.html")
+                            .save_file()
+                        {
+                            let html = crate::field_update::export_field_form_html(&app.doc, app.status_instant().date(), crate::i18n::is_thai());
+                            match std::fs::write(&p, html) {
+                                Ok(_) => app.status = format!("{}: {}", tr("Export Field Update Form (.html)"), p.display()),
+                                Err(e) => app.message = Some((tr("Error").to_string(), e.to_string())),
+                            }
+                        }
+                    }
+                    PalAct::ImportFieldUpdate => {
+                        if let Some(p) = rfd::FileDialog::new()
+                            .set_title(tr("Import Field Progress Update (.json)").to_string())
+                            .add_filter("JSON", &["json"])
+                            .pick_file()
+                        {
+                            match std::fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|s| crate::field_update::parse_and_diff(&app.doc, &s)) {
+                                Ok(rows) => {
+                                    next = Some(Dialog::FieldImport(crate::field_update::FieldImportState {
+                                        source_name: p.display().to_string(),
+                                        rows,
+                                    }));
+                                    keep = true;
+                                }
+                                Err(e) => app.message = Some((tr("Error").to_string(), e)),
+                            }
+                        }
                     }
                 }
             } else if close {
@@ -2825,6 +2872,14 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         Dialog::Risks(mut st) => match crate::risks::dialog(app, ctx, &mut st) {
             Some(_) => keep = false,
             None => next = Some(Dialog::Risks(st)),
+        },
+        Dialog::SiteLog(mut st) => match crate::sitelog::dialog(app, ctx, &mut st) {
+            Some(_) => keep = false,
+            None => next = Some(Dialog::SiteLog(st)),
+        },
+        Dialog::FieldImport(mut st) => match crate::field_update::dialog(app, ctx, &mut st) {
+            Some(_) => keep = false,
+            None => next = Some(Dialog::FieldImport(st)),
         },
         Dialog::Alerts => {
             let status = app.status_instant().date();

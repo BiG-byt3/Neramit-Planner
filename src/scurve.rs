@@ -98,11 +98,22 @@ impl Days {
     }
 }
 
-fn plan_dates(t: &Task) -> (NaiveDate, NaiveDate) {
-    match t.baseline(0).and_then(|b| Some((b.start?.date(), b.finish?.date()))) {
+fn plan_dates(t: &Task, baseline_num: u8) -> (NaiveDate, NaiveDate) {
+    match t.baseline(baseline_num).and_then(|b| Some((b.start?.date(), b.finish?.date()))) {
         Some((s, f)) => (s, f),
         None => (t.start, t.finish),
     }
+}
+
+/// Returns sorted baseline numbers (0..=10) that have saved start/finish dates on at least one leaf task.
+pub fn saved_baselines(p: &Project) -> Vec<u8> {
+    let mut out = Vec::new();
+    for num in 0..=10u8 {
+        if p.tasks.iter().any(|t| !t.is_summary && t.active && t.baseline(num).is_some_and(|b| b.start.is_some() && b.finish.is_some())) {
+            out.push(num);
+        }
+    }
+    out
 }
 
 fn actual_dates(t: &Task, status: NaiveDate) -> (NaiveDate, NaiveDate) {
@@ -117,6 +128,11 @@ fn next_month(d: NaiveDate) -> NaiveDate {
 
 /// `basis`: 0 automatic, 1 cost, 2 work, 3 duration. `period`: 0 automatic, 1 weekly, 2 monthly.
 pub fn compute(p: &Project, status: NaiveDate, basis: u8, period: u8) -> SCurve {
+    compute_with_baseline(p, status, basis, period, 0)
+}
+
+/// Same as [`compute`], comparing actual progress against a specific saved baseline (`0..=10`).
+pub fn compute_with_baseline(p: &Project, status: NaiveDate, basis: u8, period: u8, baseline_num: u8) -> SCurve {
     let leaves: Vec<usize> = (0..p.tasks.len()).filter(|&i| !p.tasks[i].is_summary && p.tasks[i].active).collect();
     let sum = |f: &dyn Fn(&Task) -> f64| leaves.iter().map(|&i| f(&p.tasks[i])).sum::<f64>();
     let cost = |t: &Task| t.cost.max(0.0);
@@ -142,8 +158,8 @@ pub fn compute(p: &Project, status: NaiveDate, basis: u8, period: u8) -> SCurve 
         w = vec![1.0; leaves.len()];
         total = leaves.len().max(1) as f64;
     }
-    let has_baseline = leaves.iter().any(|&i| p.tasks[i].baseline(0).is_some_and(|b| b.start.is_some() && b.finish.is_some()));
-    let pd: Vec<(NaiveDate, NaiveDate)> = leaves.iter().map(|&i| plan_dates(&p.tasks[i])).collect();
+    let has_baseline = leaves.iter().any(|&i| p.tasks[i].baseline(baseline_num).is_some_and(|b| b.start.is_some() && b.finish.is_some()));
+    let pd: Vec<(NaiveDate, NaiveDate)> = leaves.iter().map(|&i| plan_dates(&p.tasks[i], baseline_num)).collect();
     let cd: Vec<(NaiveDate, NaiveDate)> = leaves.iter().map(|&i| (p.tasks[i].start, p.tasks[i].finish)).collect();
     let ad: Vec<(NaiveDate, NaiveDate)> = leaves.iter().map(|&i| actual_dates(&p.tasks[i], status)).collect();
 

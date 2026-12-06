@@ -696,6 +696,62 @@ fn resource_overview(app: &App, ui: &mut Ui) {
         })
         .collect();
     table(ui, "ro_t", &["Name", "Type", "Actual Work", "Remaining Work", "Cost", "Overallocated"], &rows);
+
+    // Weekly Resource Utilization Histogram (peak % allocation across work resources per week)
+    if !work.is_empty() && !app.doc.tasks.is_empty() {
+        let (wk_labels, wk_peaks, wk_caps) = compute_resource_histogram(&app.doc);
+        if !wk_labels.is_empty() {
+            heading(ui, "Resource Utilization Histogram (Weekly Peak %)");
+            bar_chart(
+                ui,
+                220.0,
+                &wk_labels,
+                &[
+                    ("Peak Load (%)", BLUE, wk_peaks),
+                    ("Capacity (100%)", GREY, wk_caps),
+                ],
+                |v| format!("{v:.0}%"),
+            );
+        }
+    }
+}
+
+/// Compute weekly peak resource utilization (%) across all Work resources (max 24 weeks).
+pub fn compute_resource_histogram(doc: &crate::model::Project) -> (Vec<String>, Vec<f64>, Vec<f64>) {
+    let work_res: Vec<&crate::model::Resource> = doc.resources.iter().filter(|r| r.rtype == ResourceType::Work).collect();
+    if work_res.is_empty() {
+        return (Vec::new(), Vec::new(), Vec::new());
+    }
+    let start = doc.start;
+    let finish = doc.finish_date().max(start);
+    let total_days = (finish - start).num_days().max(1);
+    let step_days = ((total_days / 24).max(7)) as i64;
+    let mut labels = Vec::new();
+    let mut peaks = Vec::new();
+    let mut caps = Vec::new();
+    let mut d = start;
+    while d <= finish && labels.len() < 24 {
+        let end = (d + chrono::Duration::days(step_days - 1)).min(finish);
+        let mut max_pct = 0.0_f64;
+        for r in &work_res {
+            let cap = r.max_units.max(1.0);
+            let mut sum_units = 0.0_f64;
+            for t in doc.tasks.iter().filter(|t| t.active && !t.is_summary && t.start <= end && t.finish >= d) {
+                for a in t.assignments.iter().filter(|a| a.res_uid == r.uid) {
+                    sum_units += a.units.max(0.0);
+                }
+            }
+            let pct = sum_units / cap * 100.0;
+            if pct > max_pct {
+                max_pct = pct;
+            }
+        }
+        labels.push(d.format("%d/%m").to_string());
+        peaks.push(max_pct.round());
+        caps.push(100.0);
+        d += chrono::Duration::days(step_days);
+    }
+    (labels, peaks, caps)
 }
 
 fn overallocated(app: &App, ui: &mut Ui) -> Option<u32> {
@@ -1152,8 +1208,10 @@ fn pct(v: f64) -> String {
 }
 
 fn s_curve(app: &App, ui: &mut Ui) -> Option<u32> {
-    let id = egui::Id::unique("scurve_opts");
-    let (mut basis, mut period) = ui.data_mut(|d| *d.get_persisted_mut_or(id, (0u8, 0u8)));
+    let id = egui::Id::unique("scurve_opts_v2");
+    let (mut basis, mut period, mut bl_num) = ui.data_mut(|d| *d.get_persisted_mut_or(id, (0u8, 0u8, 0u8)));
+    let saved_bls = crate::scurve::saved_baselines(&app.doc);
+    let bl_label = |n: u8| if n == 0 { tr("Baseline").to_string() } else { format!("{} {n}", tr("Baseline")) };
     ui.horizontal(|ui| {
         ui.label(tr("Weight by:"));
         egui::ComboBox::from_id_salt("sc_basis").selected_text(tr(["Automatic", "Cost", "Work", "Duration"][basis as usize % 4])).show_ui(ui, |ui| {
@@ -1168,14 +1226,23 @@ fn s_curve(app: &App, ui: &mut Ui) -> Option<u32> {
                 ui.selectable_value(&mut period, k as u8, tr(l));
             }
         });
+        if !saved_bls.is_empty() {
+            ui.add_space(12.0);
+            ui.label(tr("Baseline:"));
+            egui::ComboBox::from_id_salt("sc_bl").selected_text(bl_label(bl_num)).show_ui(ui, |ui| {
+                for &n in &saved_bls {
+                    ui.selectable_value(&mut bl_num, n, bl_label(n));
+                }
+            });
+        }
     });
-    ui.data_mut(|d| d.insert_persisted(id, (basis, period)));
+    ui.data_mut(|d| d.insert_persisted(id, (basis, period, bl_num)));
     if app.doc.tasks.iter().all(|t| t.is_summary || !t.active) {
         note(ui, "There is nothing to show.");
         return None;
     }
     let status = app.status_instant().date();
-    let sc = crate::scurve::compute(&app.doc, status, basis, period);
+    let sc = crate::scurve::compute_with_baseline(&app.doc, status, basis, period, bl_num);
     let diff = sc.actual_at_status - sc.plan_at_status;
     let verdict = if diff.abs() < 0.005 { "On plan" } else if diff > 0.0 { "Ahead of plan" } else { "Behind plan" };
     ui.add_space(6.0);
@@ -1848,6 +1915,15 @@ pub fn line_summary_text(doc: &crate::model::Project, status: NaiveDate, thai: b
             let _ = writeln!(out, "🚨 ความเสี่ยงสูงที่เปิดอยู่: {} รายการ", high_risks);
         } else {
             let _ = writeln!(out, "🚨 Open High Risks: {}", high_risks);
+        }
+    }
+
+    let rain = doc.total_rain_delay_hours();
+    if rain > 0.0 {
+        if thai {
+            let _ = writeln!(out, "🌧️ ฝนตก/หยุดงานสะสม: {:.1} ชม. ({} วัน)", rain, doc.site_logs.len());
+        } else {
+            let _ = writeln!(out, "🌧️ Rain Delay Logged: {:.1} h ({} days)", rain, doc.site_logs.len());
         }
     }
 

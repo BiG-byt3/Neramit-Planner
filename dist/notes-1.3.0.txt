@@ -1,0 +1,16 @@
+Neramit Planner 1.3.0 - Field & Analytics
+Developers: BiGByte Studio & buildsmart888
+- Daily Site & Weather Log: log daily weather (Clear, Cloudy, Light Rain, Heavy Rain, Storm), rain delay hours, manpower, equipment, work performed, and site issues (Command Palette Ctrl+K > Daily Site & Weather Log); rain delay totals automatically appear in LINE summaries
+- Field Progress Round-Trip: export a standalone mobile-ready offline HTML Field Update Form (.html) for site foremen to fill % Complete & site notes on their phone, then import the resulting .json file back with an interactive Preview Diff dialog before applying
+- Resource Utilization Histogram: new weekly peak resource load (%) vs 100% capacity bar chart in Report > Resources > Resource Overview
+- Multi-Baseline S-Curve Comparison: choose any saved baseline (Baseline 0..10) directly inside Report > S-Curve to compare revised plans against actual progress
+- New MCP Tools: `list_site_logs`, `add_site_log`, and `import_field_update` for AI assistants (Antigravity, Claude Code, Claude Desktop, Codex)
+
+---
+Neramit Planner 1.3.0 - เชื่อมทีมหน้างานและวิเคราะห์เชิงลึก (Field & Analytics)
+ผู้พัฒนา: BiGByte Studio & buildsmart888
+- บันทึกประจำวันหน้างานและสภาพอากาศ (Daily Site & Weather Log): บันทึกสภาพอากาศ (แจ่มใส / มีเมฆมาก / ฝนตกเล็กน้อย / ฝนตกหนัก / พายุฝน), ชั่วโมงฝนตก/หยุดงาน, จำนวนคนงาน/เครื่องจักร, งานที่ทำ และปัญหาหน้างาน (เปิดผ่าน Ctrl+K > บันทึกประจำวันหน้างาน) พร้อมแสดงยอดชั่วโมงฝนตกสะสมในสรุปส่ง LINE อัตโนมัติ
+- ระบบอัปเดตความคืบหน้าหน้างานแบบ Round-Trip: ส่งออกฟอร์มหน้างานเป็นไฟล์ HTML ไฟล์เดียวเปิดบนมือถือได้แบบออฟไลน์ ให้โฟร์แมนกรอก % เสร็จและหมายเหตุ แล้วนำเข้าไฟล์ .json กลับเข้าโปรแกรมพร้อมหน้า Preview Diff ให้ตรวจยืนยันก่อนอัปเดตแผนจริง
+- กราฟ Resource Utilization Histogram: แสดงกราฟแท่งความหนาแน่นการใช้ทรัพยากรรายสัปดาห์ (% สูงสุดเทียบกำลังผลิต 100%) ในหน้า รายงาน > ทรัพยากร > ภาพรวมทรัพยากร
+- เปรียบเทียบ Multi-Baseline บนกราฟ S-Curve: เลือก Baseline 0..10 ที่บันทึกไว้ได้โดยตรงในหน้า S-Curve เพื่อเทียบแผนเดิมและแผนปรับปรุงกับผลงานจริง
+- เครื่องมือ MCP ใหม่สำหรับ AI: `list_site_logs`, `add_site_log` และ `import_field_update` (รองรับ Antigravity, Claude Code, Claude Desktop และ Codex)
