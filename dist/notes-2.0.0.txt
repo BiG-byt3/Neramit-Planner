@@ -1,0 +1,14 @@
+Neramit Planner 2.0.0 - Enterprise & Portfolio
+Developers: BiGByte Studio & buildsmart888
+- Monte Carlo / PERT Schedule Risk Simulation: fast pure-Rust probabilistic CPM simulator (100-2000 iterations) computing P50, P80, and P90 finish dates, on-time confidence %, finish-date distribution chart, and Top Risk-Driving Tasks (Criticality Index) with optional Open Risk shocks (Ctrl+K > Monte Carlo Risk Simulation)
+- Multi-Project Portfolio Roll-up Dashboard: load multiple .neramit / .mpp / .xml site plans into a single executive overview with consolidated Contract Value, Weighted Actual Progress %, Received Net, Late Tasks, High Risks, and 1-click offline Export Portfolio HTML Dashboard (Ctrl+K > Multi-Project Portfolio Dashboard)
+- Line of Balance (LOB) / Location-Based Schedule View: new visual phase/location vs. time progression chart with status date line, hover tooltips, and click-to-jump phase table (Report > In Progress > Line of Balance (LOB))
+- New MCP Tools: `monte_carlo_sim` and `portfolio_summary` for AI assistants (Antigravity, Claude Code, Claude Desktop, Codex)
+
+---
+Neramit Planner 2.0.0 - ระดับองค์กรและบริหารหลายโครงการ (Enterprise & Portfolio)
+ผู้พัฒนา: BiGByte Studio & buildsmart888
+- จำลองความเสี่ยงแผนงาน (Monte Carlo / PERT Schedule Risk Simulation): รันจำลอง CPM แบบสุ่ม (100-2,000 รอบ) คำนวณวันจบโครงการที่ระดับความเชื่อมั่น P50 / P80 / P90, เปอร์เซ็นต์โอกาสเสร็จทันกำหนด, กราฟการกระจายระยะเวลา และตารางงานหลักที่ขับเคลื่อนความเสี่ยง (Criticality Index) โดยรวมผลกระทบจาก Risk Register ได้ (Ctrl+K > จำลองความเสี่ยงแผนงาน)
+- แดชบอร์ดรวมหลายโครงการ (Multi-Project Portfolio Dashboard): เปิดไฟล์แผนงานหลายไซต์ (.neramit / .mpp / .xml) รวมกันในหน้าเดียว ดูมูลค่าสัญญารวม, ความคืบหน้าถ่วงน้ำหนักรวม, ยอดรับเงินสุทธิ, งานล่าช้า, ความเสี่ยงสูง และส่งออกเป็นแดชบอร์ด HTML ออฟไลน์ให้ผู้บริหารได้ใน 1 คลิก
+- แผนภูมิสมดุลสายงาน (Line of Balance / LOB): มุมมองรายงานใหม่แสดงความก้าวหน้ารายหมวด/พื้นที่เทียบแกนเวลา พร้อมเส้นวันที่สถานะ, Hover Tooltip และตารางคลิกกระโดดไปที่งานได้ทันที (รายงาน > กำลังดำเนินการ > Line of Balance (LOB))
+- เครื่องมือ MCP ใหม่สำหรับ AI: `monte_carlo_sim` และ `portfolio_summary` (รองรับ Antigravity, Claude Code, Claude Desktop และ Codex)

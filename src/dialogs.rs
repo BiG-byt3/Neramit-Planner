@@ -263,6 +263,10 @@ pub enum Dialog {
     SiteLog(crate::sitelog::SiteLogState),
     /// Field Progress Update JSON Preview Diff
     FieldImport(crate::field_update::FieldImportState),
+    /// Monte Carlo / PERT Schedule Risk Simulation
+    MonteCarlo(crate::montecarlo::MonteCarloState),
+    /// Multi-Project Portfolio Roll-up Dashboard
+    Portfolio(crate::portfolio::PortfolioState),
     /// Status-bar Alert Center (late tasks, deadlines, ready-to-bill, high risks, overallocated)
     Alerts,
     /// Project > Import BOQ
@@ -2426,6 +2430,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 SiteLog,
                 ExportFieldForm,
                 ImportFieldUpdate,
+                MonteCarlo,
+                Portfolio,
             }
             let items: Vec<(&'static str, &'static str, PalAct)> = vec![
                 ("Gantt Chart", "View", PalAct::View(crate::app::View::Gantt)),
@@ -2438,6 +2444,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 ("Calendar", "View", PalAct::View(crate::app::View::Calendar)),
                 ("Task Board", "View", PalAct::View(crate::app::View::TaskBoard)),
                 ("S-Curve", "Report", PalAct::Report(ReportKind::SCurve)),
+                ("Line of Balance (LOB)", "Report", PalAct::Report(ReportKind::LineOfBalance)),
                 ("Payment Schedule", "Report", PalAct::Report(ReportKind::Payments)),
                 ("Cash Flow", "Report", PalAct::Report(ReportKind::CashFlow)),
                 ("Earned Value Report", "Report", PalAct::Report(ReportKind::EarnedValue)),
@@ -2455,6 +2462,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 ("Find and Replace", "Edit", PalAct::Cmd(Cmd::Find)),
                 ("Bulk Edit Selected Tasks", "Edit", PalAct::BulkEdit),
                 ("What-If Delay Simulator", "Project", PalAct::WhatIf),
+                ("Monte Carlo Risk Simulation...", "Project", PalAct::MonteCarlo),
+                ("Multi-Project Portfolio Dashboard...", "Project", PalAct::Portfolio),
                 ("Risk Register & Issue Log...", "Project", PalAct::Risks),
                 ("Daily Site & Weather Log...", "Project", PalAct::SiteLog),
                 ("Export Field Update Form (.html)", "Export", PalAct::ExportFieldForm),
@@ -2626,6 +2635,15 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                                 Err(e) => app.message = Some((tr("Error").to_string(), e)),
                             }
                         }
+                    }
+                    PalAct::MonteCarlo => {
+                        next = Some(Dialog::MonteCarlo(crate::montecarlo::MonteCarloState::default()));
+                        keep = true;
+                    }
+                    PalAct::Portfolio => {
+                        crate::portfolio::open(app);
+                        next = app.dialog.take();
+                        keep = true;
                     }
                 }
             } else if close {
@@ -2880,6 +2898,14 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         Dialog::FieldImport(mut st) => match crate::field_update::dialog(app, ctx, &mut st) {
             Some(_) => keep = false,
             None => next = Some(Dialog::FieldImport(st)),
+        },
+        Dialog::MonteCarlo(mut st) => match crate::montecarlo::dialog(app, ctx, &mut st) {
+            Some(_) => keep = false,
+            None => next = Some(Dialog::MonteCarlo(st)),
+        },
+        Dialog::Portfolio(mut st) => match crate::portfolio::dialog(app, ctx, &mut st) {
+            Some(_) => keep = false,
+            None => next = Some(Dialog::Portfolio(st)),
         },
         Dialog::Alerts => {
             let status = app.status_instant().date();

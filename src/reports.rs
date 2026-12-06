@@ -48,6 +48,8 @@ pub enum ReportKind {
     WeeklyProgress,
     /// Subcontractor / Resource Group cost & work summary (Costs)
     GroupCostSummary,
+    /// Line of Balance (LOB) / Location-Based phase progression view (In Progress)
+    LineOfBalance,
 }
 
 impl ReportKind {
@@ -80,6 +82,7 @@ impl ReportKind {
             ReportKind::RiskRegister => "Risk Register",
             ReportKind::WeeklyProgress => "Weekly Progress Report",
             ReportKind::GroupCostSummary => "Cost by Resource Group",
+            ReportKind::LineOfBalance => "Line of Balance (LOB)",
         }
     }
 
@@ -89,7 +92,7 @@ impl ReportKind {
             "rep_dash" => &[ReportKind::Burndown, ReportKind::CostOverview, ReportKind::ProjectOverview, ReportKind::RiskRegister, ReportKind::ScheduleHealth, ReportKind::UpcomingTasks, ReportKind::WorkOverview],
             "rep_res" => &[ReportKind::OverallocatedResources, ReportKind::ResourceOverview],
             "rep_cost" => &[ReportKind::CashFlow, ReportKind::CostOverruns, ReportKind::EarnedValue, ReportKind::GroupCostSummary, ReportKind::Payments, ReportKind::ResourceCostOverview, ReportKind::TaskCostOverview],
-            "rep_prog" => &[ReportKind::CriticalTasks, ReportKind::LateTasks, ReportKind::Lookahead, ReportKind::MilestoneReport, ReportKind::SCurve, ReportKind::SlippingTasks, ReportKind::WeeklyProgress],
+            "rep_prog" => &[ReportKind::CriticalTasks, ReportKind::LateTasks, ReportKind::LineOfBalance, ReportKind::Lookahead, ReportKind::MilestoneReport, ReportKind::SCurve, ReportKind::SlippingTasks, ReportKind::WeeklyProgress],
             _ => &[],
         }
     }
@@ -185,6 +188,7 @@ pub fn report_view(app: &mut App, ui: &mut Ui, area: Rect) {
                 group_cost_summary(app, ui);
                 None
             }
+            ReportKind::LineOfBalance => line_of_balance(app, ui),
         };
         ui.add_space(30.0);
     });
@@ -1930,4 +1934,123 @@ pub fn line_summary_text(doc: &crate::model::Project, status: NaiveDate, thai: b
     let _ = write!(out, "— Neramit Planner {}", env!("CARGO_PKG_VERSION"));
     out
 }
+
+/// Line of Balance (LOB) / Location-Based Schedule view: plots each WBS Phase/Location along the
+/// vertical axis against calendar time on the horizontal axis, showing progression slopes and overlaps.
+fn line_of_balance(app: &App, ui: &mut Ui) -> Option<u32> {
+    let status = app.status_instant().date();
+    let summaries: Vec<(usize, &crate::model::Task)> = app
+        .doc
+        .tasks
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| t.active && t.is_summary && t.outline_level == 1)
+        .collect();
+    let phases: Vec<(u32, String, NaiveDate, NaiveDate, u8, bool)> = if !summaries.is_empty() {
+        summaries
+            .iter()
+            .map(|(_, t)| (t.uid, t.name.clone(), t.start, t.finish, t.percent_complete, t.critical))
+            .collect()
+    } else {
+        app.doc
+            .tasks
+            .iter()
+            .filter(|t| t.active && !t.is_summary)
+            .take(16)
+            .map(|t| (t.uid, t.name.clone(), t.start, t.finish, t.percent_complete, t.critical))
+            .collect()
+    };
+    if phases.is_empty() {
+        note(ui, "There is nothing to show.");
+        return None;
+    }
+
+    let min_d = phases.iter().map(|p| p.2).min().unwrap_or(app.doc.start);
+    let max_d = phases.iter().map(|p| p.3).max().unwrap_or(min_d).max(min_d + chrono::Duration::days(1));
+    let span_days = (max_d - min_d).num_days().max(1) as f32;
+
+    heading(ui, "Phase / Location Progression (Time vs. Location)");
+    let chart_h = (phases.len() as f32 * 34.0 + 48.0).clamp(180.0, 440.0);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width().min(920.0).max(460.0), chart_h), Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(rect, 4.0, theme::card_bg());
+    let left_m = 175.0_f32;
+    let right_m = 20.0_f32;
+    let top_m = 16.0_f32;
+    let bot_m = 28.0_f32;
+    let plot = Rect::from_min_max(egui::pos2(rect.left() + left_m, rect.top() + top_m), egui::pos2(rect.right() - right_m, rect.bottom() - bot_m));
+    p.rect_stroke(plot, 0.0, Stroke::new(1.0, Color32::from_rgb(0xC8, 0xD0, 0xD8)), egui::StrokeKind::Inside);
+
+    let x_of = |d: NaiveDate| -> f32 {
+        let f = ((d - min_d).num_days() as f32 / span_days).clamp(0.0, 1.0);
+        plot.left() + f * plot.width()
+    };
+    // Status date vertical line
+    if status >= min_d && status <= max_d {
+        let sx = x_of(status);
+        p.line_segment([egui::pos2(sx, plot.top()), egui::pos2(sx, plot.bottom())], Stroke::new(1.5, ORANGE));
+    }
+    // Date axis labels (5 ticks)
+    for k in 0..=4 {
+        let d = min_d + chrono::Duration::days(((span_days * k as f32 / 4.0).round()) as i64);
+        let x = x_of(d);
+        p.line_segment([egui::pos2(x, plot.top()), egui::pos2(x, plot.bottom())], Stroke::new(0.5, Color32::from_rgba_unmultiplied(140, 140, 140, 60)));
+        p.text(egui::pos2(x, plot.bottom() + 12.0), Align2::CENTER_CENTER, d.format("%d/%m").to_string(), FontId::proportional(10.5), theme::text_dim());
+    }
+
+    let n = phases.len();
+    let row_h = plot.height() / n.max(1) as f32;
+    let hover_pos = resp.hover_pos();
+    let mut tip: Option<String> = None;
+    for (idx, (_, name, s, f, pct_done, crit)) in phases.iter().enumerate() {
+        // LOB plots location/phase bottom-to-top (Phase 1 at bottom -> Final phase at top)
+        let y_bot = plot.bottom() - idx as f32 * row_h - 4.0;
+        let y_top = (plot.bottom() - (idx + 1) as f32 * row_h + 4.0).min(y_bot - 6.0);
+        let x0 = x_of(*s);
+        let x1 = x_of(*f).max(x0 + 6.0);
+        let col = if *pct_done >= 100 {
+            theme::GREEN
+        } else if *crit || (*f < status && *pct_done < 100) {
+            Color32::from_rgb(0xC4, 0x31, 0x4B)
+        } else {
+            BLUE
+        };
+        // Sloped LOB band (start at bottom of band -> finish at top of band)
+        p.line_segment([egui::pos2(x0, y_bot), egui::pos2(x1, y_top)], Stroke::new(4.0, col));
+        p.circle_filled(egui::pos2(x0, y_bot), 3.5, col);
+        p.circle_filled(egui::pos2(x1, y_top), 3.5, col);
+        let lbl_rect = Rect::from_min_max(egui::pos2(rect.left() + 6.0, y_top), egui::pos2(plot.left() - 6.0, y_bot));
+        p.with_clip_rect(lbl_rect).text(
+            egui::pos2(plot.left() - 8.0, (y_top + y_bot) * 0.5),
+            Align2::RIGHT_CENTER,
+            crate::thai::shape(name).to_string(),
+            FontId::proportional(11.0),
+            theme::text_color(),
+        );
+        if let Some(hp) = hover_pos {
+            let hit = Rect::from_min_max(egui::pos2(x0 - 6.0, y_top - 4.0), egui::pos2(x1 + 6.0, y_bot + 4.0));
+            if hit.contains(hp) {
+                tip = Some(format!("{}\n{} - {} ({}%)", name.trim(), app.fmt_date(*s), app.fmt_date(*f), pct_done));
+            }
+        }
+    }
+    if let Some(t) = tip {
+        egui::Tooltip::always_open(ui.ctx().clone(), ui.layer_id(), egui::Id::unique("lob_tip"), egui::PopupAnchor::Pointer).show(|ui| {
+            ui.label(crate::thai::shape(&t).to_string());
+        });
+    }
+
+    let rows: Vec<Vec<String>> = phases
+        .iter()
+        .map(|(_, name, s, f, pct_done, _)| {
+            let days = (*f - *s).num_days().max(1);
+            vec![name.clone(), app.fmt_date(*s), app.fmt_date(*f), format!("{days} d"), format!("{pct_done}%")]
+        })
+        .collect();
+    let uids: Vec<Option<u32>> = phases.iter().map(|p| Some(p.0)).collect();
+    let headers = ["Phase / Location", "Start", "Finish", "Span", "% Complete"];
+    copy_button(ui, "lob_copy", &headers, &rows);
+    task_table(ui, "lob_tbl", &headers, &rows, &uids)
+}
+
 

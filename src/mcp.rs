@@ -176,6 +176,8 @@ impl Server {
             "list_site_logs" => Ok(list_site_logs_tool(&self.doc(a)?.app)),
             "add_site_log" => self.change(a, add_site_log_tool),
             "import_field_update" => self.change(a, import_field_update_tool),
+            "monte_carlo_sim" => monte_carlo_tool(&self.doc(a)?.app, a),
+            "portfolio_summary" => portfolio_summary_tool(a),
             "new_from_template" => self.new_from_template(a),
             "line_summary" => line_summary_tool(&self.doc(a)?.app, a),
             "export_html_dashboard" => self.export_html_dashboard(a),
@@ -1366,6 +1368,70 @@ fn import_field_update_tool(app: &mut App, a: &Value) -> Result<Value, String> {
     Ok(json!({ "matched_changes": diff.len(), "applied": applied }))
 }
 
+fn monte_carlo_tool(app: &App, a: &Value) -> Result<Value, String> {
+    let iterations = opt_u64(a, "iterations")?.unwrap_or(500) as usize;
+    let optimistic_pct = opt_f64(a, "optimistic_pct")?.unwrap_or(10.0);
+    let pessimistic_pct = opt_f64(a, "pessimistic_pct")?.unwrap_or(25.0);
+    let include_risks = opt_bool(a, "include_risks")?.unwrap_or(true);
+    let res = crate::montecarlo::run_simulation(&app.doc, iterations, optimistic_pct, pessimistic_pct, include_risks);
+    let drivers: Vec<Value> = res
+        .top_drivers
+        .iter()
+        .map(|d| json!({ "uid": d.uid, "name": d.name, "base_days": d.base_days, "criticality_pct": (d.criticality_pct * 10.0).round() / 10.0 }))
+        .collect();
+    Ok(json!({
+        "iterations": res.iterations,
+        "base_finish": res.base_finish.to_string(),
+        "base_days": res.base_days,
+        "p50_finish": res.p50_finish.to_string(),
+        "p80_finish": res.p80_finish.to_string(),
+        "p90_finish": res.p90_finish.to_string(),
+        "on_time_prob_pct": (res.on_time_prob_pct * 10.0).round() / 10.0,
+        "top_drivers": drivers,
+    }))
+}
+
+fn portfolio_summary_tool(a: &Value) -> Result<Value, String> {
+    let paths = a
+        .get("paths")
+        .and_then(|v| v.as_array())
+        .ok_or("paths must be an array of project file paths")?;
+    let status = opt_date(a, "status_date")?.unwrap_or_else(|| chrono::Local::now().date_naive());
+    let mut rows = Vec::new();
+    for pv in paths {
+        let p_str = pv.as_str().ok_or("each path must be a string")?;
+        let pb = PathBuf::from(p_str);
+        let doc = crate::fileio::load(&pb).map_err(|e| format!("{p_str}: {e}"))?;
+        rows.push(crate::portfolio::summarize_project(&doc, Some(pb), status));
+    }
+    let total_val: f64 = rows.iter().map(|r| r.contract_value).sum();
+    let total_paid: f64 = rows.iter().map(|r| r.paid_net).sum();
+    let projects: Vec<Value> = rows
+        .iter()
+        .map(|r| {
+            json!({
+                "title": r.title,
+                "start": r.start.to_string(),
+                "finish": r.finish.to_string(),
+                "plan_pct": (r.plan_pct * 10.0).round() / 10.0,
+                "actual_pct": (r.actual_pct * 10.0).round() / 10.0,
+                "health_score": r.health_score,
+                "contract_value": r.contract_value,
+                "paid_net": r.paid_net,
+                "late_tasks": r.late_tasks,
+                "high_risks": r.high_risks,
+                "rain_hours": r.rain_hours,
+            })
+        })
+        .collect();
+    Ok(json!({
+        "count": projects.len(),
+        "total_contract_value": total_val,
+        "total_paid_net": total_paid,
+        "projects": projects,
+    }))
+}
+
 fn set_payment_schedule(app: &mut App, a: &Value) -> Result<Value, String> {
     let plan = &mut app.doc.payments;
     if let Some(v) = opt_f64(a, "contract_value")? {
@@ -2079,6 +2145,16 @@ fn tools() -> Vec<Value> {
             "path": { "type": "string", "description": "Path to field-update-*.json file" },
             "json": { "type": "string", "description": "Raw JSON payload (alternative to path)" },
         }), &[], false),
+        tool("monte_carlo_sim", "Monte Carlo risk simulation", "Run a probabilistic Monte Carlo / PERT CPM simulation returning P50/P80/P90 finish dates, on-time probability %, and top risk-driving tasks.", json!({
+            "iterations": { "type": "integer", "minimum": 50, "maximum": 5000, "default": 500 },
+            "optimistic_pct": { "type": "number", "default": 10.0 },
+            "pessimistic_pct": { "type": "number", "default": 25.0 },
+            "include_risks": { "type": "boolean", "default": true },
+        }), &[], true),
+        tool("portfolio_summary", "Multi-Project Portfolio Summary", "Roll up KPIs (contract value, weighted progress, health, late tasks, high risks) across multiple .neramit/.mpp/.xml project files.", json!({
+            "paths": { "type": "array", "items": { "type": "string" }, "description": "List of project file paths" },
+            "status_date": { "type": "string", "description": "YYYY-MM-DD" },
+        }), &["paths"], true),
         tool("new_from_template", "New project from Thai template", "Create a new project from a built-in Thai construction template (10=2-Story House, 11=4F Office, 12=Interior Fit-Out, 13=Road & Infrastructure).", json!({
             "template_id": { "type": "integer", "enum": [10, 11, 12, 13], "default": 10 },
             "start": { "type": "string", "description": "YYYY-MM-DD" },
@@ -2273,5 +2349,9 @@ mod tests {
         let txt = ls["text"].as_str().unwrap();
         assert!(txt.contains("บ้านคุณสมชาย"));
         assert!(txt.contains("4.0"));
+
+        let mc = call(&mut s, "monte_carlo_sim", json!({ "iterations": 200, "optimistic_pct": 10.0, "pessimistic_pct": 25.0 }));
+        assert_eq!(mc["iterations"], json!(200));
+        assert!(mc["p90_finish"].as_str().is_some());
     }
 }

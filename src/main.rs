@@ -55,6 +55,8 @@ mod templates;
 mod risks;
 mod sitelog;
 mod field_update;
+mod montecarlo;
+mod portfolio;
 mod dashboard;
 mod util;
 
