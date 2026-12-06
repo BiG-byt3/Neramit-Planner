@@ -2465,6 +2465,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 ("Template: Office Building (4F)", "New", PalAct::Cmd(Cmd::NewTemplate(11))),
                 ("Template: Interior Fit-Out", "New", PalAct::Cmd(Cmd::NewTemplate(12))),
                 ("Template: Road & Infrastructure", "New", PalAct::Cmd(Cmd::NewTemplate(13))),
+                ("Save as Custom Template", "File", PalAct::Cmd(Cmd::SaveAsTemplate)),
                 ("Toggle Quick Filter Bar", "View", PalAct::ToggleQuickBar),
                 ("Zoom In", "View", PalAct::Cmd(Cmd::ZoomIn)),
                 ("Zoom Out", "View", PalAct::Cmd(Cmd::ZoomOut)),

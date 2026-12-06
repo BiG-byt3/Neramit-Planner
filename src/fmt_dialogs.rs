@@ -1597,6 +1597,31 @@ pub fn show_options(app: &mut App, ctx: &egui::Context, mut st: OptionsState) ->
                                 ui.ctx().copy_text(cmd.clone());
                             }
                         });
+                        section(ui, "Prompt ideas (click to copy)");
+                        let prompts: &[(&str, &str)] = if crate::i18n::is_thai() {
+                            &[
+                                ("ตรวจสอบคุณภาพแผนงาน", "เปิดแผนงานปัจจุบันใน Neramit Planner แล้วรัน schedule_health และสรุปจุดเสี่ยง งานล่าช้า พร้อมแนวทางเร่งงาน"),
+                                ("สร้างแผนจาก BOQ + งวดเงิน", "นำเข้าไฟล์ BOQ นี้เข้า Neramit Planner ด้วย import_boq แล้วจัดงวดเงินตาม Milestone พร้อมส่งออกแดชบอร์ด HTML"),
+                                ("จำลองความล่าช้า (What-If)", "จำลองด้วย what_if_delay ว่าถ้างานโครงสร้างล่าช้า 10 วัน จะกระทบวันจบโครงการและงวดเงินใดบ้าง"),
+                                ("สรุปรายงานส่ง LINE", "สร้างสรุปรายงานความคืบหน้าประจำสัปดาห์จาก Neramit Planner ด้วย line_summary เพื่อส่งให้เจ้าของโครงการใน LINE"),
+                            ]
+                        } else {
+                            &[
+                                ("Audit Schedule Health", "Open the current project in Neramit Planner, run schedule_health, and summarize critical risks, late tasks, and recovery actions."),
+                                ("Import BOQ & Payments", "Import this BOQ file into Neramit Planner with import_boq, generate milestone-based payments, and export an HTML dashboard."),
+                                ("What-If Delay Analysis", "Run what_if_delay to see how a 10-day delay on the structure phase affects project finish and payment installments."),
+                                ("Weekly Chat Summary", "Generate a concise weekly executive summary from Neramit Planner using line_summary."),
+                            ]
+                        };
+                        for (label, prompt) in prompts {
+                            ui.horizontal(|ui| {
+                                if ui.small_button(tr("Copy")).clicked() {
+                                    ui.ctx().copy_text((*prompt).to_string());
+                                }
+                                ui.label(RichText::new(crate::thai::shape(label).to_string()).strong());
+                                ui.label(RichText::new(crate::thai::shape(prompt).to_string()).color(theme::text_dim()));
+                            });
+                        }
                     }
                     _ => {
                         ui.add_space(20.0);

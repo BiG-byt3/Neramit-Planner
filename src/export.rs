@@ -2332,6 +2332,7 @@ mod tests {
             advance_pct: 10.0,
             retention_pct: 5.0,
             items: vec![Payment { name: "Installment 1".into(), percent: 40.0, task_uid: Some(target), ..Default::default() }, Payment { name: "Installment 2".into(), percent: 60.0, ..Default::default() }],
+            ..Default::default()
         };
         app.doc = p;
         app.recalc();

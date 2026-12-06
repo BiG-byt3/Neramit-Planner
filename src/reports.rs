@@ -1242,14 +1242,57 @@ fn payment_schedule(app: &App, ui: &mut Ui) -> Option<u32> {
         ui.label(RichText::new(crate::i18n::trf("The installments add up to {} of the contract.", &[&format!("{:.2}%", s.pct_sum)])).color(Color32::from_rgb(0xC4, 0x31, 0x4B)));
     }
     let plan = &app.doc.payments;
-    if plan.advance_pct > 0.0 || plan.retention_pct > 0.0 {
-        note(ui, &crate::i18n::trf("Advance payment {} recovered and retention {} withheld from each installment.", &[&format!("{:.2}%", plan.advance_pct), &format!("{:.2}%", plan.retention_pct)]));
+    if plan.advance_pct > 0.0 || plan.retention_pct > 0.0 || plan.vat_pct > 0.0 || plan.wht_pct > 0.0 {
+        let mut parts = Vec::new();
+        if plan.advance_pct > 0.0 {
+            parts.push(format!("{} {:.2}%", tr("Advance payment"), plan.advance_pct));
+        }
+        if plan.retention_pct > 0.0 {
+            parts.push(format!("{} {:.2}%", tr("Retention"), plan.retention_pct));
+        }
+        if plan.vat_pct > 0.0 {
+            parts.push(format!("VAT {:.2}%", plan.vat_pct));
+        }
+        if plan.wht_pct > 0.0 {
+            parts.push(format!("WHT {:.2}%", plan.wht_pct));
+        }
+        note(ui, &parts.join("   |   "));
+    }
+    if !app.doc.variations.is_empty() {
+        heading(ui, "Variation Orders (VO)");
+        note(
+            ui,
+            &format!(
+                "{}: {}   |   VO: {:+.0}   |   {}: {}   |   EOT: {:+} d",
+                tr("Original Contract"),
+                money(s.base_contract),
+                s.vo_total,
+                tr("Revised Contract"),
+                money(s.contract),
+                s.eot_days
+            ),
+        );
+        let vo_rows: Vec<Vec<String>> = app
+            .doc
+            .variations
+            .iter()
+            .map(|v| vec![v.code.clone(), v.title.clone(), money(v.amount), format!("{:+} d", v.days_impact), tr(v.status.label()).to_string()])
+            .collect();
+        table(ui, "vo_rep_tbl", &["Code", "Description", "Amount (+/-)", "EOT (days)", "Status"], &vo_rows);
     }
     heading(ui, "Installments");
+    let show_tax = plan.vat_pct > 0.0 || plan.wht_pct > 0.0;
     let mut rows: Vec<Vec<String>> = Vec::new();
     let mut uids: Vec<Option<u32>> = Vec::new();
     if s.advance_amount > 0.0 {
-        rows.push(vec![tr("Advance payment").to_string(), tr("Contract signed").to_string(), app.fmt_date(app.doc.start), pct(plan.advance_pct), money(s.advance_amount), String::new(), String::new(), money(s.advance_amount), String::new()]);
+        let mut r = vec![tr("Advance payment").to_string(), tr("Contract signed").to_string(), app.fmt_date(app.doc.start), pct(plan.advance_pct), money(s.advance_amount), String::new(), String::new()];
+        if show_tax {
+            r.push(String::new());
+            r.push(String::new());
+        }
+        r.push(money(s.advance_amount));
+        r.push(String::new());
+        rows.push(r);
         uids.push(None);
     }
     for r in &s.rows {
@@ -1258,12 +1301,30 @@ fn payment_schedule(app: &App, ui: &mut Ui) -> Option<u32> {
             (Some(d), _) => app.fmt_date(d),
             _ => String::new(),
         };
-        rows.push(vec![r.name.clone(), r.condition.clone(), due, pct(r.pct), money(r.amount), money(-r.advance), money(-r.retention), money(r.net), tr(r.status.label()).to_string()]);
+        let mut row = vec![r.name.clone(), r.condition.clone(), due, pct(r.pct), money(r.amount), money(-r.advance), money(-r.retention)];
+        if show_tax {
+            row.push(money(r.vat));
+            row.push(money(-r.wht));
+        }
+        row.push(money(r.net));
+        row.push(tr(r.status.label()).to_string());
+        rows.push(row);
         uids.push(r.task.and_then(|idx| app.doc.tasks.get(idx).map(|t| t.uid)));
     }
-    rows.push(vec![tr("Total").to_string(), String::new(), String::new(), pct(s.pct_sum), money(s.rows.iter().map(|r| r.amount).sum()), money(-s.rows.iter().map(|r| r.advance).sum::<f64>()), money(-s.retention_total), money(s.net_total + s.advance_amount), String::new()]);
+    let mut tot = vec![tr("Total").to_string(), String::new(), String::new(), pct(s.pct_sum), money(s.rows.iter().map(|r| r.amount).sum()), money(-s.rows.iter().map(|r| r.advance).sum::<f64>()), money(-s.retention_total)];
+    if show_tax {
+        tot.push(money(s.vat_total));
+        tot.push(money(-s.wht_total));
+    }
+    tot.push(money(s.net_total + s.advance_amount));
+    tot.push(String::new());
+    rows.push(tot);
     uids.push(None);
-    let headers = ["Installment", "Due when this task is done", "Due", "Share of contract", "Amount", "Advance recovered", "Retention", "Net", "Status"];
+    let headers: Vec<&str> = if show_tax {
+        vec!["Installment", "Due when this task is done", "Due", "Share of contract", "Amount", "Advance recovered", "Retention", "VAT", "WHT", "Net", "Status"]
+    } else {
+        vec!["Installment", "Due when this task is done", "Due", "Share of contract", "Amount", "Advance recovered", "Retention", "Net", "Status"]
+    };
     copy_button(ui, "pay_copy", &headers, &rows);
     let jump = task_table(ui, "pay_t", &headers, &rows, &uids);
     if s.retention_total > 0.0 {

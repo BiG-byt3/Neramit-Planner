@@ -169,6 +169,12 @@ impl Server {
             "what_if_delay" => what_if_delay_tool(&self.doc(a)?.app, a),
             "list_risks" => Ok(list_risks_tool(&self.doc(a)?.app)),
             "add_risk" => self.change(a, add_risk_tool),
+            "update_risk" => self.change(a, update_risk_tool),
+            "delete_risk" => self.change(a, delete_risk_tool),
+            "list_variations" => Ok(list_variations_tool(&self.doc(a)?.app)),
+            "add_variation" => self.change(a, add_variation_tool),
+            "new_from_template" => self.new_from_template(a),
+            "line_summary" => line_summary_tool(&self.doc(a)?.app, a),
             "export_html_dashboard" => self.export_html_dashboard(a),
             "export_xlsx" => self.export_xlsx(a),
             "export_pdf" => self.export_pdf(a),
@@ -259,6 +265,28 @@ impl Server {
         let mut v = summary(&app);
         let id = self.add_doc(app, ctx, None);
         v["doc"] = json!(id);
+        Ok(v)
+    }
+
+    fn new_from_template(&mut self, a: &Value) -> Result<Value, String> {
+        let tid = opt_u64(a, "template_id")?.unwrap_or(10) as u8;
+        let thai = opt_bool(a, "thai")?.unwrap_or(true);
+        let start = opt_date(a, "start")?.unwrap_or_else(|| chrono::Local::now().date_naive());
+        let mut doc = crate::templates::build_template(tid, start, thai)
+            .ok_or_else(|| format!("Unknown template_id {tid} (use 10=House, 11=Office 4F, 12=Interior, 13=Road)"))?;
+        if let Some(t) = opt_str(a, "title")? {
+            if !t.trim().is_empty() {
+                doc.title = t.trim().to_string();
+            }
+        }
+        let ctx = egui::Context::default();
+        let mut app = App::with_ctx(&ctx, None);
+        app.doc = doc;
+        app.recalc();
+        let mut v = summary(&app);
+        let id = self.add_doc(app, ctx, None);
+        v["doc"] = json!(id);
+        v["template_id"] = json!(tid);
         Ok(v)
     }
 
@@ -1167,6 +1195,108 @@ fn add_risk_tool(app: &mut App, a: &Value) -> Result<Value, String> {
     Ok(json!({ "id": id, "score": score, "level": level }))
 }
 
+fn update_risk_tool(app: &mut App, a: &Value) -> Result<Value, String> {
+    let id = opt_u64(a, "id")?.ok_or("id is required")? as u32;
+    let r = app.doc.risks.iter_mut().find(|r| r.id == id).ok_or_else(|| format!("Risk id {id} not found"))?;
+    if let Some(t) = opt_str(a, "title")? {
+        if !t.trim().is_empty() {
+            r.title = t.trim().to_string();
+        }
+    }
+    if let Some(c) = opt_str(a, "category")? {
+        r.category = c.to_string();
+    }
+    if let Some(p) = opt_u64(a, "probability")? {
+        r.probability = p.clamp(1, 5) as u8;
+    }
+    if let Some(i) = opt_u64(a, "impact")? {
+        r.impact = i.clamp(1, 5) as u8;
+    }
+    if let Some(o) = opt_str(a, "owner")? {
+        r.owner = o.to_string();
+    }
+    if let Some(m) = opt_str(a, "mitigation")? {
+        r.mitigation = m.to_string();
+    }
+    if let Some(st) = opt_str(a, "status")? {
+        r.status = match st.to_lowercase().as_str() {
+            "mitigated" => crate::model::RiskStatus::Mitigated,
+            "closed" => crate::model::RiskStatus::Closed,
+            _ => crate::model::RiskStatus::Open,
+        };
+    }
+    Ok(json!({ "id": r.id, "score": r.score(), "level": r.level(), "status": r.status.label() }))
+}
+
+fn delete_risk_tool(app: &mut App, a: &Value) -> Result<Value, String> {
+    let id = opt_u64(a, "id")?.ok_or("id is required")? as u32;
+    let before = app.doc.risks.len();
+    app.doc.risks.retain(|r| r.id != id);
+    if app.doc.risks.len() == before {
+        return Err(format!("Risk id {id} not found"));
+    }
+    Ok(json!({ "deleted_id": id, "remaining": app.doc.risks.len() }))
+}
+
+fn list_variations_tool(app: &App) -> Value {
+    let items: Vec<Value> = app
+        .doc
+        .variations
+        .iter()
+        .map(|v| {
+            json!({
+                "id": v.id,
+                "code": v.code,
+                "title": v.title,
+                "amount": v.amount,
+                "days_impact": v.days_impact,
+                "status": v.status.label(),
+                "date": v.date.map(|d| d.to_string()),
+                "note": v.note,
+            })
+        })
+        .collect();
+    json!({
+        "count": items.len(),
+        "approved_vo_total": app.doc.approved_vo_total(),
+        "approved_eot_days": app.doc.approved_eot_days(),
+        "revised_contract_value": crate::payments::contract_value(&app.doc),
+        "variations": items,
+    })
+}
+
+fn add_variation_tool(app: &mut App, a: &Value) -> Result<Value, String> {
+    let title = req_str(a, "title")?.trim().to_string();
+    if title.is_empty() {
+        return Err("title is required".into());
+    }
+    let id = app.doc.variations.iter().map(|v| v.id).max().unwrap_or(0) + 1;
+    let code = opt_str(a, "code")?.filter(|s| !s.trim().is_empty()).map(|s| s.trim().to_string()).unwrap_or_else(|| format!("VO-{id:02}"));
+    let amount = a.get("amount").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let days_impact = a.get("days_impact").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+    let status = match opt_str(a, "status")?.unwrap_or("proposed").to_lowercase().as_str() {
+        "approved" => crate::model::VoStatus::Approved,
+        "rejected" => crate::model::VoStatus::Rejected,
+        _ => crate::model::VoStatus::Proposed,
+    };
+    let date = opt_date(a, "date")?.or_else(|| Some(app.status_instant().date()));
+    let note = opt_str(a, "note")?.unwrap_or("").to_string();
+    app.doc.variations.push(crate::model::VariationOrder { id, code: code.clone(), title, amount, days_impact, status, date, note });
+    Ok(json!({
+        "id": id,
+        "code": code,
+        "approved_vo_total": app.doc.approved_vo_total(),
+        "revised_contract_value": crate::payments::contract_value(&app.doc),
+    }))
+}
+
+fn line_summary_tool(app: &App, a: &Value) -> Result<Value, String> {
+    let status = opt_date(a, "status_date")?.unwrap_or_else(|| app.status_instant().date());
+    let thai = opt_bool(a, "thai")?.unwrap_or(true);
+    let text = crate::reports::line_summary_text(&app.doc, status, thai);
+    Ok(json!({ "status_date": status.to_string(), "thai": thai, "text": text }))
+}
+
 fn set_payment_schedule(app: &mut App, a: &Value) -> Result<Value, String> {
     let plan = &mut app.doc.payments;
     if let Some(v) = opt_f64(a, "contract_value")? {
@@ -1177,6 +1307,12 @@ fn set_payment_schedule(app: &mut App, a: &Value) -> Result<Value, String> {
     }
     if let Some(v) = opt_f64(a, "retention_pct")? {
         plan.retention_pct = v.clamp(0.0, 100.0);
+    }
+    if let Some(v) = opt_f64(a, "vat_pct")? {
+        plan.vat_pct = v.clamp(0.0, 30.0);
+    }
+    if let Some(v) = opt_f64(a, "wht_pct")? {
+        plan.wht_pct = v.clamp(0.0, 30.0);
     }
     if opt_bool(a, "from_milestones")?.unwrap_or(false) {
         let list = crate::payments::from_milestones(&app.doc, opt_str(a, "language")? != Some("en"));
@@ -1837,6 +1973,39 @@ fn tools() -> Vec<Value> {
             "status": { "type": "string", "enum": ["open", "mitigated", "closed"], "default": "open" },
             "task_id": { "type": "integer" },
         }), &["title"], false),
+        tool("update_risk", "Update risk", "Update fields or status (open/mitigated/closed) of an existing Risk Register entry by id.", json!({
+            "id": { "type": "integer" },
+            "title": { "type": "string" },
+            "category": { "type": "string" },
+            "probability": { "type": "integer", "minimum": 1, "maximum": 5 },
+            "impact": { "type": "integer", "minimum": 1, "maximum": 5 },
+            "owner": { "type": "string" },
+            "mitigation": { "type": "string" },
+            "status": { "type": "string", "enum": ["open", "mitigated", "closed"] },
+        }), &["id"], false),
+        tool("delete_risk", "Delete risk", "Delete a Risk Register entry by id.", json!({
+            "id": { "type": "integer" },
+        }), &["id"], false),
+        tool("list_variations", "List Variation Orders (VO)", "List all contract Variation Orders (VO) with approved VO total, EOT days, and revised contract value.", json!({}), &[], true),
+        tool("add_variation", "Add Variation Order (VO)", "Add a contract Variation Order (addition/omission) with amount and EOT days impact.", json!({
+            "code": { "type": "string", "description": "e.g. VO-01" },
+            "title": { "type": "string" },
+            "amount": { "type": "number", "description": "Positive = addition, negative = omission" },
+            "days_impact": { "type": "integer", "description": "EOT days impact" },
+            "status": { "type": "string", "enum": ["proposed", "approved", "rejected"], "default": "proposed" },
+            "date": { "type": "string", "description": "YYYY-MM-DD" },
+            "note": { "type": "string" },
+        }), &["title"], false),
+        tool("new_from_template", "New project from Thai template", "Create a new project from a built-in Thai construction template (10=2-Story House, 11=4F Office, 12=Interior Fit-Out, 13=Road & Infrastructure).", json!({
+            "template_id": { "type": "integer", "enum": [10, 11, 12, 13], "default": 10 },
+            "start": { "type": "string", "description": "YYYY-MM-DD" },
+            "title": { "type": "string" },
+            "thai": { "type": "boolean", "default": true },
+        }), &[], false),
+        tool("line_summary", "LINE weekly summary", "Generate a concise, LINE/Chat-ready weekly progress summary (Thai or English).", json!({
+            "status_date": { "type": "string", "description": "YYYY-MM-DD" },
+            "thai": { "type": "boolean", "default": true },
+        }), &[], true),
         tool("export_html_dashboard", "Export HTML dashboard", "Write a single-file offline interactive Executive Dashboard (.html) with S-Curve, Cash Flow, Payments, Lookahead, Risks, and searchable task table.", json!({
             "path": { "type": "string", "description": "Output .html file path" },
             "overwrite": { "type": "boolean" },
@@ -1991,5 +2160,29 @@ mod tests {
         call(&mut s, "export_html_dashboard", json!({ "path": html_path.display().to_string(), "overwrite": true }));
         assert!(std::fs::read_to_string(&html_path).unwrap().contains("Material shortage"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn v120_mcp_tools_work_end_to_end() {
+        let mut s = server();
+        let tpl = call(&mut s, "new_from_template", json!({ "template_id": 10, "start": "2026-06-01", "title": "บ้านคุณสมชาย", "thai": true }));
+        assert_eq!(tpl["template_id"], json!(10));
+        let r1 = call(&mut s, "add_risk", json!({ "title": "ฝนตกชุก", "probability": 4, "impact": 4 }));
+        let rid = r1["id"].as_u64().unwrap();
+        let ru = call(&mut s, "update_risk", json!({ "id": rid, "status": "mitigated", "probability": 2 }));
+        assert_eq!(ru["status"], "Mitigated");
+        assert_eq!(ru["score"], json!(8));
+        let rd = call(&mut s, "delete_risk", json!({ "id": rid }));
+        assert_eq!(rd["remaining"], json!(0));
+
+        let vo = call(&mut s, "add_variation", json!({ "code": "VO-01", "title": "เพิ่มสระว่ายน้ำ", "amount": 350000.0, "days_impact": 15, "status": "approved" }));
+        assert_eq!(vo["code"], "VO-01");
+        assert_eq!(vo["approved_vo_total"], json!(350000.0));
+        let vl = call(&mut s, "list_variations", json!({}));
+        assert_eq!(vl["count"], json!(1));
+        assert_eq!(vl["approved_eot_days"], json!(15));
+
+        let ls = call(&mut s, "line_summary", json!({ "status_date": "2026-07-01", "thai": true }));
+        assert!(ls["text"].as_str().unwrap().contains("บ้านคุณสมชาย"));
     }
 }

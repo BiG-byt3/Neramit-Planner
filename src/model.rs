@@ -526,6 +526,13 @@ pub struct Task {
     pub fixed_cost: f64,
     #[serde(default)]
     pub fixed_cost_accrual: Accrue,
+    /// Optional BOQ quantity, unit and unit price imported from ปร.4 / BOQ sheets.
+    #[serde(default)]
+    pub boq_qty: f64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub boq_unit: String,
+    #[serde(default)]
+    pub boq_unit_price: f64,
     /// Leveling delay in working minutes (Resource > Level).
     #[serde(default)]
     pub level_delay_min: i64,
@@ -632,6 +639,9 @@ impl Task {
             assignments: Vec::new(),
             fixed_cost: 0.0,
             fixed_cost_accrual: Accrue::Prorated,
+            boq_qty: 0.0,
+            boq_unit: String::new(),
+            boq_unit_price: 0.0,
             level_delay_min: 0,
             splits: Vec::new(),
             work_ref_dur: -1,
@@ -1311,6 +1321,51 @@ pub struct Project {
     /// Project > Risk Register & Issue Log
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub risks: Vec<RiskItem>,
+    /// Variation Orders / Change Orders (งานเพิ่ม-ลด / VO).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub variations: Vec<VariationOrder>,
+}
+
+/// Approval status of a Variation Order (VO).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum VoStatus {
+    #[default]
+    Proposed,
+    Approved,
+    Rejected,
+}
+
+impl VoStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+            VoStatus::Proposed => "Proposed",
+            VoStatus::Approved => "Approved",
+            VoStatus::Rejected => "Rejected",
+        }
+    }
+}
+
+/// A contract Variation Order / Change Order (งานเพิ่ม-ลด / VO) with cost & EOT impact.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct VariationOrder {
+    #[serde(default)]
+    pub id: u32,
+    #[serde(default)]
+    pub code: String,
+    #[serde(default)]
+    pub title: String,
+    /// Positive = addition (งานเพิ่ม), negative = omission (งานลด).
+    #[serde(default)]
+    pub amount: f64,
+    /// Extension of Time (EOT) impact in calendar/working days.
+    #[serde(default)]
+    pub days_impact: i32,
+    #[serde(default)]
+    pub status: VoStatus,
+    #[serde(default)]
+    pub date: Option<NaiveDate>,
+    #[serde(default)]
+    pub note: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -1404,13 +1459,24 @@ pub struct PaymentPlan {
     /// retention (เงินประกันผลงาน), % withheld from each installment
     #[serde(default)]
     pub retention_pct: f64,
+    /// VAT (ภาษีมูลค่าเพิ่ม), % added to subtotal after advance & retention (e.g. 7.0)
+    #[serde(default)]
+    pub vat_pct: f64,
+    /// Withholding Tax (ภาษีหัก ณ ที่จ่าย), % deducted from subtotal (e.g. 3.0)
+    #[serde(default)]
+    pub wht_pct: f64,
     #[serde(default)]
     pub items: Vec<Payment>,
 }
 
 impl PaymentPlan {
     pub fn is_empty(&self) -> bool {
-        self.items.is_empty() && self.contract_value == 0.0 && self.advance_pct == 0.0 && self.retention_pct == 0.0
+        self.items.is_empty()
+            && self.contract_value == 0.0
+            && self.advance_pct == 0.0
+            && self.retention_pct == 0.0
+            && self.vat_pct == 0.0
+            && self.wht_pct == 0.0
     }
 }
 
@@ -1720,7 +1786,18 @@ impl Project {
             drawings: Vec::new(),
             payments: PaymentPlan::default(),
             risks: Vec::new(),
+            variations: Vec::new(),
         }
+    }
+
+    /// Total value of approved Variation Orders (งานเพิ่ม-ลดที่อนุมัติแล้ว).
+    pub fn approved_vo_total(&self) -> f64 {
+        self.variations.iter().filter(|v| v.status == VoStatus::Approved).map(|v| v.amount).sum()
+    }
+
+    /// Total Extension of Time (EOT) days from approved Variation Orders.
+    pub fn approved_eot_days(&self) -> i32 {
+        self.variations.iter().filter(|v| v.status == VoStatus::Approved).map(|v| v.days_impact).sum()
     }
 
     pub fn alloc_uid(&mut self) -> u32 {

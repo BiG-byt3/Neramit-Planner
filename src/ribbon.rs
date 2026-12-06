@@ -168,8 +168,10 @@ pub enum Cmd {
     Shortcuts,
     /// Help > Check for Updates
     CheckUpdates,
-    /// Home / New page template (0 blank, 1 construction sample, 2 copy of existing)
+    /// Home / New page template (0 blank, 1 construction sample, 2 copy of existing, 10..13 Thai construction)
     NewTemplate(u8),
+    SaveAsTemplate,
+    LoadUserTemplate(std::path::PathBuf),
     ShowBackstage(Backstage),
     ToggleFavorite(std::path::PathBuf),
     CollapseRibbon,
@@ -586,6 +588,36 @@ pub fn run(app: &mut App, ctx: &egui::Context, cmd: Cmd) {
                 }
             } else {
                 app.new_from_template(k);
+            }
+        }
+        Cmd::SaveAsTemplate => {
+            let name = if app.doc.title.trim().is_empty() {
+                app.path
+                    .as_ref()
+                    .and_then(|p| p.file_stem())
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "Custom Template".to_string())
+            } else {
+                app.doc.title.trim().to_string()
+            };
+            match crate::templates::save_user_template(&app.doc, &name) {
+                Ok(p) => {
+                    app.status = format!("{}: {}", tr("Saved custom template"), p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default());
+                    app.backstage = None;
+                }
+                Err(e) => app.message = Some((tr("Error").to_string(), e)),
+            }
+        }
+        Cmd::LoadUserTemplate(path) => {
+            match crate::templates::load_user_template(&path) {
+                Ok(doc) => {
+                    app.doc = doc;
+                    app.path = None;
+                    app.dirty = false;
+                    app.recalc();
+                    app.backstage = None;
+                }
+                Err(e) => app.message = Some((tr("Error").to_string(), e)),
             }
         }
         Cmd::ShowBackstage(b) => app.backstage = Some(b),
@@ -2805,6 +2837,19 @@ pub fn backstage(app: &mut App, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
                     let r = k / cols;
                     template_card(ui, rect2.min + Vec2::new(c as f32 * 196.0, r as f32 * 164.0), spec.id, spec.name, false, cmds);
                 }
+                let user_tpls = crate::templates::list_user_templates();
+                if !user_tpls.is_empty() {
+                    ui.add_space(12.0);
+                    ui.label(egui::RichText::new(tr("My Templates")).strong().size(15.0).color(theme::text_color()));
+                    ui.add_space(6.0);
+                    ui.horizontal_wrapped(|ui| {
+                        for (name, path) in user_tpls {
+                            if ui.add(egui::Button::new(crate::thai::shape(&name).to_string()).min_size(Vec2::new(160.0, 34.0))).clicked() {
+                                cmds.push(Cmd::LoadUserTemplate(path));
+                            }
+                        }
+                    });
+                }
             });
         }
         Backstage::Open => {
@@ -2883,9 +2928,15 @@ pub fn backstage(app: &mut App, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
         }
         Backstage::SaveAs => {
             heading(ui, "Save As");
-            if ui.add(egui::Button::new(tr("Browse...")).min_size(Vec2::new(160.0, 34.0))).clicked() {
-                cmds.push(Cmd::SaveAs);
-            }
+            ui.horizontal(|ui| {
+                if ui.add(egui::Button::new(tr("Browse...")).min_size(Vec2::new(160.0, 34.0))).clicked() {
+                    cmds.push(Cmd::SaveAs);
+                }
+                ui.add_space(10.0);
+                if ui.add(egui::Button::new(tr("Save as Custom Template")).min_size(Vec2::new(200.0, 34.0))).clicked() {
+                    cmds.push(Cmd::SaveAsTemplate);
+                }
+            });
             ui.add_space(10.0);
             ui.label(tr("Supported formats: Neramit Planner (*.neramit), XML (*.xml), CSV (*.csv)."));
         }

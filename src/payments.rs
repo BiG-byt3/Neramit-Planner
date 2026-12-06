@@ -46,25 +46,39 @@ pub struct Row {
     pub amount: f64,
     pub advance: f64,
     pub retention: f64,
+    /// amount - advance - retention (before VAT & WHT)
+    pub subtotal: f64,
+    pub vat: f64,
+    pub wht: f64,
+    /// net payable = subtotal + vat - wht
     pub net: f64,
     pub status: Status,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Schedule {
+    /// original contract value before Variation Orders
+    pub base_contract: f64,
+    /// sum of approved Variation Orders
+    pub vo_total: f64,
+    /// approved Extension of Time (EOT) days from VOs
+    pub eot_days: i32,
+    /// revised contract value = base_contract + vo_total
     pub contract: f64,
     /// the advance payment itself (paid at the start)
     pub advance_amount: f64,
     pub rows: Vec<Row>,
     pub pct_sum: f64,
     pub retention_total: f64,
+    pub vat_total: f64,
+    pub wht_total: f64,
     pub paid_net: f64,
     pub due_net: f64,
     pub net_total: f64,
 }
 
-/// The contract value: as entered, else the project's total cost.
-pub fn contract_value(p: &Project) -> f64 {
+/// The base contract value before approved Variation Orders.
+pub fn base_contract_value(p: &Project) -> f64 {
     if p.payments.contract_value > 0.0 {
         p.payments.contract_value
     } else {
@@ -72,10 +86,25 @@ pub fn contract_value(p: &Project) -> f64 {
     }
 }
 
+/// The revised contract value: base contract + approved Variation Orders.
+pub fn contract_value(p: &Project) -> f64 {
+    (base_contract_value(p) + p.approved_vo_total()).max(0.0)
+}
+
 pub fn schedule(p: &Project, status_date: NaiveDate) -> Schedule {
     let plan = &p.payments;
-    let contract = contract_value(p);
-    let mut s = Schedule { contract, advance_amount: contract * plan.advance_pct / 100.0, ..Default::default() };
+    let base_contract = base_contract_value(p);
+    let vo_total = p.approved_vo_total();
+    let eot_days = p.approved_eot_days();
+    let contract = (base_contract + vo_total).max(0.0);
+    let mut s = Schedule {
+        base_contract,
+        vo_total,
+        eot_days,
+        contract,
+        advance_amount: contract * plan.advance_pct / 100.0,
+        ..Default::default()
+    };
     for it in &plan.items {
         let amount = if it.amount > 0.0 { it.amount } else { contract * it.percent / 100.0 };
         let pct = if contract > 0.0 { amount / contract * 100.0 } else { it.percent };
@@ -92,9 +121,14 @@ pub fn schedule(p: &Project, status_date: NaiveDate) -> Schedule {
         };
         let advance = amount * plan.advance_pct / 100.0;
         let retention = amount * plan.retention_pct / 100.0;
-        let net = amount - advance - retention;
+        let subtotal = amount - advance - retention;
+        let vat = subtotal * plan.vat_pct / 100.0;
+        let wht = subtotal * plan.wht_pct / 100.0;
+        let net = subtotal + vat - wht;
         s.pct_sum += pct;
         s.retention_total += retention;
+        s.vat_total += vat;
+        s.wht_total += wht;
         s.net_total += net;
         match status {
             Status::Paid => s.paid_net += net,
@@ -111,6 +145,9 @@ pub fn schedule(p: &Project, status_date: NaiveDate) -> Schedule {
             amount,
             advance,
             retention,
+            subtotal,
+            vat,
+            wht,
             net,
             status,
         });
@@ -160,16 +197,22 @@ pub fn from_milestones(p: &Project, thai: bool) -> Vec<Payment> {
 #[derive(Clone, Debug)]
 pub struct PayState {
     pub plan: PaymentPlan,
+    pub variations: Vec<crate::model::VariationOrder>,
     pub error: Option<String>,
 }
 
 pub fn open(app: &mut App) {
-    app.dialog = Some(crate::dialogs::Dialog::Payments(PayState { plan: app.doc.payments.clone(), error: None }));
+    app.dialog = Some(crate::dialogs::Dialog::Payments(PayState {
+        plan: app.doc.payments.clone(),
+        variations: app.doc.variations.clone(),
+        error: None,
+    }));
 }
 
-/// The Payment Schedule dialog; `Some(true)` keeps the changes, `Some(false)` cancels.
+/// The Payment Schedule & Variation Orders dialog; `Some(true)` keeps the changes, `Some(false)` cancels.
 pub fn dialog(app: &mut App, ctx: &eframe::egui::Context, st: &mut PayState) -> Option<bool> {
     use crate::i18n::{tr, trf};
+    use crate::model::{VariationOrder, VoStatus};
     use crate::theme;
     use eframe::egui::{self, RichText};
     let mut done = None;
@@ -185,34 +228,67 @@ pub fn dialog(app: &mut App, ctx: &eframe::egui::Context, st: &mut PayState) -> 
     let name_of = |u: Option<u32>| u.and_then(|u| choices.iter().find(|c| c.0 == u)).map(|c| c.1.clone()).unwrap_or_else(|| tr("(none)").to_string());
     crate::theme::modal(egui::Id::unique("payments")).show(ctx, |ui| {
         crate::theme::dialog_spacing(ui);
-        ui.set_width(820.0);
+        ui.set_width(860.0);
         ui.label(RichText::new(tr("Payment Schedule")).strong().size(14.0));
         ui.add_space(6.0);
         egui::Grid::new("pay_terms").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
             ui.label(tr("Contract value:"));
             ui.horizontal(|ui| {
                 ui.add(egui::DragValue::new(&mut st.plan.contract_value).range(0.0..=1e12).speed(1000.0).prefix(crate::util::currency_symbol()));
-                ui.label(RichText::new(trf("0 = the project's total cost ({})", &[&crate::util::fmt_money(cost_total)])).color(theme::TEXT_DIM));
+                ui.label(RichText::new(trf("0 = the project's total cost ({})", &[&crate::util::fmt_money(cost_total)])).color(theme::text_dim()));
             });
             ui.end_row();
             ui.label(tr("Advance payment:"));
             ui.horizontal(|ui| {
                 ui.add(egui::DragValue::new(&mut st.plan.advance_pct).range(0.0..=100.0).speed(0.5).suffix(" %"));
-                ui.label(RichText::new(tr("recovered from each installment in the same proportion")).color(theme::TEXT_DIM));
+                ui.label(RichText::new(tr("recovered from each installment in the same proportion")).color(theme::text_dim()));
             });
             ui.end_row();
             ui.label(tr("Retention:"));
             ui.horizontal(|ui| {
                 ui.add(egui::DragValue::new(&mut st.plan.retention_pct).range(0.0..=100.0).speed(0.5).suffix(" %"));
-                ui.label(RichText::new(tr("withheld from each installment")).color(theme::TEXT_DIM));
+                ui.label(RichText::new(tr("withheld from each installment")).color(theme::text_dim()));
+            });
+            ui.end_row();
+            ui.label(tr("VAT / WHT:"));
+            ui.horizontal(|ui| {
+                ui.label(tr("VAT"));
+                ui.add(egui::DragValue::new(&mut st.plan.vat_pct).range(0.0..=30.0).speed(0.5).suffix(" %"));
+                ui.add_space(8.0);
+                ui.label(tr("WHT"));
+                ui.add(egui::DragValue::new(&mut st.plan.wht_pct).range(0.0..=30.0).speed(0.5).suffix(" %"));
+                ui.add_space(8.0);
+                if ui.small_button(tr("Thai Standard (7% / 3%)")).clicked() {
+                    st.plan.vat_pct = 7.0;
+                    st.plan.wht_pct = 3.0;
+                }
             });
             ui.end_row();
         });
-        ui.add_space(8.0);
-        let contract = if st.plan.contract_value > 0.0 { st.plan.contract_value } else { cost_total };
+        ui.add_space(6.0);
+        let base_contract = if st.plan.contract_value > 0.0 { st.plan.contract_value } else { cost_total };
+        let vo_approved: f64 = st.variations.iter().filter(|v| v.status == VoStatus::Approved).map(|v| v.amount).sum();
+        let eot_approved: i32 = st.variations.iter().filter(|v| v.status == VoStatus::Approved).map(|v| v.days_impact).sum();
+        let contract = (base_contract + vo_approved).max(0.0);
+        if !st.variations.is_empty() {
+            ui.label(
+                RichText::new(format!(
+                    "{}: {}   |   VO: {:+.0}   |   {}: {}   |   EOT: {:+} d",
+                    tr("Original Contract"),
+                    crate::util::fmt_money(base_contract),
+                    vo_approved,
+                    tr("Revised Contract"),
+                    crate::util::fmt_money(contract),
+                    eot_approved
+                ))
+                .strong()
+                .color(theme::accent()),
+            );
+            ui.add_space(4.0);
+        }
         let mut remove = None;
         let mut up = None;
-        egui::ScrollArea::vertical().max_height(300.0).auto_shrink([false, true]).show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("pay_items_scroll").max_height(210.0).auto_shrink([false, true]).show(ui, |ui| {
             egui::Grid::new("pay_items").striped(true).num_columns(7).spacing([8.0, 4.0]).show(ui, |ui| {
                 for h in ["Installment", "Share of contract", "Fixed amount", "Due when this task is done", "Amount", "Paid", ""] {
                     ui.label(RichText::new(tr(h)).strong());
@@ -269,8 +345,57 @@ pub fn dialog(app: &mut App, ctx: &eframe::egui::Context, st: &mut PayState) -> 
         if !st.plan.items.is_empty() {
             let sum_text = trf("Total {} of the contract", &[&format!("{:.2}%", pct_sum.abs())]);
             let off = (pct_sum - 100.0).abs() > 0.01;
-            ui.label(RichText::new(sum_text).color(if off { egui::Color32::from_rgb(0xC4, 0x31, 0x4B) } else { theme::TEXT_DIM }));
+            ui.label(RichText::new(sum_text).color(if off { egui::Color32::from_rgb(0xC4, 0x31, 0x4B) } else { theme::text_dim() }));
         }
+
+        // Variation Orders (VO) section
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(tr("Variation Orders (VO)")).strong());
+            if ui.small_button(tr("+ Add VO")).clicked() {
+                let id = st.variations.iter().map(|v| v.id).max().unwrap_or(0) + 1;
+                st.variations.push(VariationOrder {
+                    id,
+                    code: format!("VO-{id:02}"),
+                    title: if thai { format!("งานเพิ่ม-ลด #{id}") } else { format!("Variation Order #{id}") },
+                    amount: 0.0,
+                    days_impact: 0,
+                    status: VoStatus::Proposed,
+                    date: Some(app.status_instant().date()),
+                    note: String::new(),
+                });
+            }
+        });
+        if !st.variations.is_empty() {
+            let mut vo_del = None;
+            egui::ScrollArea::vertical().id_salt("vo_scroll").max_height(130.0).auto_shrink([false, true]).show(ui, |ui| {
+                egui::Grid::new("vo_grid").striped(true).num_columns(6).spacing([8.0, 4.0]).show(ui, |ui| {
+                    for h in ["Code", "Description", "Amount (+/-)", "EOT (days)", "Status", ""] {
+                        ui.label(RichText::new(tr(h)).strong());
+                    }
+                    ui.end_row();
+                    for (k, vo) in st.variations.iter_mut().enumerate() {
+                        ui.add_sized([70.0, 22.0], egui::TextEdit::singleline(&mut vo.code));
+                        ui.add_sized([240.0, 22.0], egui::TextEdit::singleline(&mut vo.title));
+                        ui.add(egui::DragValue::new(&mut vo.amount).range(-1e12..=1e12).speed(1000.0).prefix(crate::util::currency_symbol()));
+                        ui.add(egui::DragValue::new(&mut vo.days_impact).range(-365..=3650).suffix(" d"));
+                        egui::ComboBox::from_id_salt(("vo_st", k)).width(105.0).selected_text(tr(vo.status.label())).show_ui(ui, |ui| {
+                            for s in [VoStatus::Proposed, VoStatus::Approved, VoStatus::Rejected] {
+                                ui.selectable_value(&mut vo.status, s, tr(s.label()));
+                            }
+                        });
+                        if ui.small_button("×").clicked() {
+                            vo_del = Some(k);
+                        }
+                        ui.end_row();
+                    }
+                });
+            });
+            if let Some(k) = vo_del {
+                st.variations.remove(k);
+            }
+        }
+
         crate::dialogs::error_line(ui, &st.error);
         let (ok, cancel) = crate::dialogs::buttons(ui, "OK");
         if ok {
@@ -282,9 +407,10 @@ pub fn dialog(app: &mut App, ctx: &eframe::egui::Context, st: &mut PayState) -> 
     if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
         done = Some(false);
     }
-    if done == Some(true) && app.doc.payments != st.plan {
+    if done == Some(true) && (app.doc.payments != st.plan || app.doc.variations != st.variations) {
         app.checkpoint();
         app.doc.payments = st.plan.clone();
+        app.doc.variations = st.variations.clone();
     }
     done
 }
@@ -292,7 +418,7 @@ pub fn dialog(app: &mut App, ctx: &eframe::egui::Context, st: &mut PayState) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Task;
+    use crate::model::{Task, VariationOrder, VoStatus};
     use chrono::Duration;
 
     /// The schedule survives .mpp, .xml and .neramit, still pointing at the same tasks.
@@ -314,6 +440,7 @@ mod tests {
             advance_pct: 15.0,
             retention_pct: 5.0,
             items: vec![Payment { name: "งวดที่ 1".into(), percent: 40.0, task_uid: Some(target), ..Default::default() }, Payment { name: "งวดที่ 2".into(), amount: 1_500_000.0, paid: true, ..Default::default() }],
+            ..Default::default()
         };
         let check = |q: &Project, how: &str| {
             assert_eq!(q.payments.contract_value, 2_500_000.0, "{how}");
@@ -359,7 +486,7 @@ mod tests {
         assert_eq!((list[0].name.as_str(), list[0].percent, list[1].percent), ("งวดที่ 1", 30.0, 70.0));
         assert_eq!(list[1].task_uid, Some(p.tasks[4].uid));
         // terms: 15 % advance and 5 % retention out of every installment
-        p.payments = PaymentPlan { contract_value: 1_000_000.0, advance_pct: 15.0, retention_pct: 5.0, items: list };
+        p.payments = PaymentPlan { contract_value: 1_000_000.0, advance_pct: 15.0, retention_pct: 5.0, items: list, ..Default::default() };
         p.tasks[0].percent_complete = 100;
         p.tasks[1].percent_complete = 100;
         let s = schedule(&p, d + Duration::days(10));
@@ -376,5 +503,34 @@ mod tests {
         let s = schedule(&p, d);
         assert!((s.rows[1].pct - 65.0).abs() < 1e-9);
         assert_eq!(s.rows[1].status, Status::Paid);
+    }
+
+    #[test]
+    fn vat_wht_and_variation_orders_calculate_accurately() {
+        let mut p = Project::new();
+        let d = NaiveDate::from_ymd_opt(2026, 2, 1).unwrap();
+        p.payments = PaymentPlan {
+            contract_value: 1_000_000.0,
+            advance_pct: 10.0,
+            retention_pct: 5.0,
+            vat_pct: 7.0,
+            wht_pct: 3.0,
+            items: vec![Payment { name: "งวดที่ 1".into(), percent: 100.0, ..Default::default() }],
+        };
+        p.variations.push(VariationOrder { id: 1, code: "VO-01".into(), title: "เพิ่มโรงจอดรถ".into(), amount: 200_000.0, days_impact: 14, status: VoStatus::Approved, date: Some(d), note: String::new() });
+        p.variations.push(VariationOrder { id: 2, code: "VO-02".into(), title: "ยังไม่สรุป".into(), amount: 50_000.0, days_impact: 5, status: VoStatus::Proposed, date: Some(d), note: String::new() });
+        let s = schedule(&p, d);
+        assert_eq!(s.base_contract, 1_000_000.0);
+        assert_eq!(s.vo_total, 200_000.0);
+        assert_eq!(s.eot_days, 14);
+        assert_eq!(s.contract, 1_200_000.0);
+        // subtotal = 1,200,000 - 120,000 (adv) - 60,000 (ret) = 1,020,000
+        assert!((s.rows[0].subtotal - 1_020_000.0).abs() < 1e-6);
+        assert!((s.rows[0].vat - 71_400.0).abs() < 1e-6);
+        assert!((s.rows[0].wht - 30_600.0).abs() < 1e-6);
+        // net = 1,020,000 + 71,400 - 30,600 = 1,060,800
+        assert!((s.rows[0].net - 1_060_800.0).abs() < 1e-6);
+        assert!((s.vat_total - 71_400.0).abs() < 1e-6);
+        assert!((s.wht_total - 30_600.0).abs() < 1e-6);
     }
 }

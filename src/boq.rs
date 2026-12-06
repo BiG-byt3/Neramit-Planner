@@ -551,6 +551,13 @@ pub fn add_to_project(p: &mut crate::model::Project, list: &[Item], days: i32, c
             t.dur_min = days.max(0) as i64 * mpd;
             t.milestone = days == 0;
             t.fixed_cost = it.amount;
+            if let Some(q) = it.qty {
+                t.boq_qty = q;
+                t.boq_unit = it.unit.clone();
+                t.boq_unit_price = if q > 0.0 { it.amount / q } else { 0.0 };
+            } else if !it.unit.is_empty() {
+                t.boq_unit = it.unit.clone();
+            }
             if chain {
                 if let Some(u) = prev_leaf {
                     t.predecessors.push(crate::model::Link { pred_uid: u, ..Default::default() });

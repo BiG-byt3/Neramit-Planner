@@ -68,6 +68,7 @@ fn build_from_rows(title_th: &str, title_en: &str, start: NaiveDate, thai: bool,
                 ..Default::default()
             })
             .collect(),
+        ..Default::default()
     };
     p
 }
@@ -210,4 +211,68 @@ mod tests {
             assert!((sum_pct - 100.0).abs() < 0.01, "{}: {sum_pct}", spec.name);
         }
     }
+
+    #[test]
+    fn user_template_roundtrip_sanitizes_name_and_loads() {
+        let dir = std::env::temp_dir().join(format!("neramit-tpl-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let start = NaiveDate::from_ymd_opt(2026, 5, 1).unwrap();
+        let p = build_template(10, start, true).unwrap();
+        let saved = save_user_template_in(&dir, &p, "My House / Standard *1*").unwrap();
+        assert!(saved.is_file());
+        let list = list_user_templates_in(&dir);
+        assert_eq!(list.len(), 1);
+        let loaded = load_user_template(&list[0].1).unwrap();
+        assert_eq!(loaded.tasks.len(), p.tasks.len());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
+
+/// Directory storing user-saved custom project templates (`%APPDATA%\Neramit Planner\templates`).
+pub fn user_templates_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("APPDATA")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(|base| std::path::PathBuf::from(base).join("Neramit Planner").join("templates"))
+}
+
+pub fn list_user_templates() -> Vec<(String, std::path::PathBuf)> {
+    user_templates_dir().map(|d| list_user_templates_in(&d)).unwrap_or_default()
+}
+
+pub fn list_user_templates_in(dir: &std::path::Path) -> Vec<(String, std::path::PathBuf)> {
+    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut out: Vec<(String, std::path::PathBuf)> = rd
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("neramit")))
+        .map(|p| {
+            let name = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            (name, p)
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+    out
+}
+
+pub fn save_user_template(doc: &Project, name: &str) -> Result<std::path::PathBuf, String> {
+    let dir = user_templates_dir().ok_or_else(|| "Could not determine templates directory".to_string())?;
+    save_user_template_in(&dir, doc, name)
+}
+
+pub fn save_user_template_in(dir: &std::path::Path, doc: &Project, name: &str) -> Result<std::path::PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let clean: String = name
+        .trim()
+        .chars()
+        .map(|c| if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { '_' } else { c })
+        .collect();
+    let stem = if clean.is_empty() { "Custom Template".to_string() } else { clean };
+    let path = dir.join(format!("{stem}.neramit"));
+    crate::fileio::save(&path, doc).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
+pub fn load_user_template(path: &std::path::Path) -> Result<Project, String> {
+    crate::fileio::load(path).map_err(|e| e.to_string())
+}
+

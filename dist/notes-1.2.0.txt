@@ -1,0 +1,16 @@
+Neramit Planner 1.2.0 - Thai Construction Pro
+Developers: BiGByte Studio & buildsmart888
+- Payment Schedule Thai Tax Support: VAT (%) and Withholding Tax (WHT %) with 1-click "Thai Standard (7% / 3%)" preset, full VAT/WHT/Net Payable breakdown in Payment Schedule dialog and report
+- Variation Orders / Change Orders (VO): track additions, omissions (+/- amount), EOT days, and approval status (Proposed / Approved / Rejected) right inside Payment Schedule, automatically computing Original Contract + Approved VO = Revised Contract
+- BOQ Quantity & Unit Price Tracking: importing BOQ (ปร.4 / Excel / CSV) now preserves BOQ Quantity, Unit, and Unit Price directly on tasks alongside fixed cost
+- Custom User Templates: save any project as a reusable company template (File > Save As > Save as Custom Template or Ctrl+K) and launch it from File > New > My Templates
+- AI & MCP Expansion: added `new_from_template`, `update_risk`, `delete_risk`, `list_variations`, `add_variation`, and `line_summary` MCP tools, plus `vat_pct`/`wht_pct` in `set_payment_schedule` and 1-click "Prompt Ideas" in Options > AI Assistants (supporting Antigravity, Claude Code, Claude Desktop, and Codex)
+
+---
+Neramit Planner 1.2.0 - ชุดเครื่องมือบริหารงานก่อสร้างไทยเต็มรูปแบบ (Thai Construction Pro)
+ผู้พัฒนา: BiGByte Studio & buildsmart888
+- งวดเงินครบสูตรภาษีไทย (VAT 7% / หัก ณ ที่จ่าย WHT 3%): เพิ่มช่องตั้งค่า VAT และ WHT พร้อมปุ่มมาตรฐานไทย (7% / 3%) คำนวณยอดสุทธิ (Net Payable) และแสดงตารางแยกคอลัมน์ในหน้ารายงานงวดเงิน
+- ระบบงานเพิ่ม-ลด (Variation Orders / VO): บันทึกงานเพิ่ม-ลด (+/- จำนวนเงิน), วันขยายสัญญา (EOT) และสถานะอนุมัติ (เสนอขออนุมัติ / อนุมัติแล้ว / ไม่อนุมัติ) ในหน้า Payment Schedule คำนวณมูลค่าสัญญาเดิม + VO ที่อนุมัติ = มูลค่าสัญญาปรับปรุงอัตโนมัติ
+- เก็บปริมาณงานและราคาต่อหน่วยจาก BOQ: การนำเข้า BOQ (ปร.4 / Excel / CSV) บันทึกปริมาณงาน (Qty), หน่วย (Unit) และราคาต่อหน่วย (Unit Price) ลงในแต่ละงานโดยตรง
+- บันทึกแม่แบบส่วนตัว (My Templates): บันทึกแผนงานของบริษัทเป็นแม่แบบใช้งานซ้ำได้ที่ File > Save As > บันทึกเป็นแม่แบบส่วนตัว (หรือ Ctrl+K) และเปิดใช้งานได้จาก File > New > แม่แบบของฉัน
+- ขยายเครื่องมือ AI / MCP: เพิ่ม `new_from_template`, `update_risk`, `delete_risk`, `list_variations`, `add_variation`, `line_summary`, รองรับ `vat_pct`/`wht_pct` ใน `set_payment_schedule` และเพิ่มกล่อง "ตัวอย่างคำสั่ง AI (คลิกเพื่อคัดลอก)" ใน Options > AI Assistants (รองรับ Antigravity, Claude Code, Claude Desktop และ Codex)
